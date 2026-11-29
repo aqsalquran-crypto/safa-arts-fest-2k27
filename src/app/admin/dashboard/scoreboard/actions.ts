@@ -1,4 +1,3 @@
-
 "use server";
 
 import { revalidatePath } from "next/cache";
@@ -12,6 +11,8 @@ const VALID_CATEGORIES = [
   "ALIYA",
   "KULLIYYA",
 ];
+
+type TeamName = "FASAHA" | "BALAGHA";
 
 async function verifyAdmin() {
   const supabase = await createClient();
@@ -71,7 +72,6 @@ export async function saveFestScore(
       };
     }
 
-    // Find the selected category in the database.
     const { data: categoryRows, error: categoryError } =
       await supabase
         .from("categories")
@@ -85,7 +85,9 @@ export async function saveFestScore(
     }
 
     const normalize = (value: string) =>
-      value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      value
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
         .replace(/[^A-Z]/gi, "")
         .toUpperCase();
 
@@ -100,7 +102,6 @@ export async function saveFestScore(
       };
     }
 
-    // Verify that this competition belongs to the selected category.
     const { data: eligible, error: eligibilityError } =
       await supabase
         .from("competition_categories")
@@ -203,6 +204,109 @@ export async function deleteFestScore(scoreId: string) {
     return {
       success: false,
       message: "Unexpected error while deleting score.",
+    };
+  }
+}
+
+// ==========================================
+// UPDATE SPORTS TEAM POINTS
+// ==========================================
+
+export async function updateSportsPoints(
+  team: TeamName,
+  points: number
+) {
+  try {
+    const { supabase, error } = await verifyAdmin();
+
+    if (!supabase) {
+      return { success: false, message: error };
+    }
+
+    if (team !== "FASAHA" && team !== "BALAGHA") {
+      return {
+        success: false,
+        message: "Invalid team.",
+      };
+    }
+
+    if (
+      !Number.isSafeInteger(points) ||
+      points < 0 ||
+      points > 1000000
+    ) {
+      return {
+        success: false,
+        message: "Enter a valid non-negative whole number.",
+      };
+    }
+
+    // Find the existing team row.
+    const { data: existing, error: findError } = await supabase
+      .from("sports_team_scores")
+      .select("id")
+      .eq("team", team)
+      .maybeSingle();
+
+    if (findError) {
+      console.error("Find sports score error:", findError);
+
+      return {
+        success: false,
+        message:
+          "Could not find the team's sports score: " +
+          findError.message,
+      };
+    }
+
+    let saveError;
+
+    if (existing) {
+      // Update existing row.
+      const result = await supabase
+        .from("sports_team_scores")
+        .update({
+          points,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", existing.id);
+
+      saveError = result.error;
+    } else {
+      // Insert row if it does not exist.
+      const result = await supabase
+        .from("sports_team_scores")
+        .insert({
+          team,
+          points,
+          updated_at: new Date().toISOString(),
+        });
+
+      saveError = result.error;
+    }
+
+    if (saveError) {
+      console.error("Sports points save error:", saveError);
+
+      return {
+        success: false,
+        message: "Could not save sports points: " + saveError.message,
+      };
+    }
+
+    revalidatePath(ADMIN_PATH);
+    revalidatePath("/leaderboard");
+
+    return {
+      success: true,
+      message: `${team} sports points updated successfully!`,
+    };
+  } catch (error) {
+    console.error("Unexpected sports points error:", error);
+
+    return {
+      success: false,
+      message: "Unexpected error while updating sports points.",
     };
   }
 }

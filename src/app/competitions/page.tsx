@@ -7,17 +7,20 @@ import CompetitionsPublicClient from "./CompetitionsPublicClient";
 type CompetitionRow = {
   id: string;
   name: string;
-  description: string | null;
   competition_category: string | null;
   competition_section: string | null;
   competition_type: string | null;
-  status: string | null;
   is_public: boolean | null;
 };
 
 type Category = {
   id: string;
   name: string;
+};
+
+type CompetitionCategoryLink = {
+  competition_id: string;
+  category_id: string;
 };
 
 async function CompetitionsData() {
@@ -33,10 +36,9 @@ async function CompetitionsData() {
     supabase
       .from("competitions")
       .select(
-        "id, name, description, competition_category, competition_section, competition_type, status, is_public"
+        "id, name, competition_category, competition_section, competition_type, is_public"
       )
       .eq("is_public", true)
-      // Oldest registered competition appears first.
       .order("created_at", { ascending: true }),
 
     supabase
@@ -61,6 +63,7 @@ async function CompetitionsData() {
 
   const categories = (categoryRows ?? []) as Category[];
   const competitionsData = (competitionRows ?? []) as CompetitionRow[];
+  const links = (categoryLinks ?? []) as CompetitionCategoryLink[];
 
   const categoryMap = new Map(
     categories.map((category) => [category.id, category.name])
@@ -68,26 +71,27 @@ async function CompetitionsData() {
 
   const linksMap = new Map<string, string[]>();
 
-  (categoryLinks ?? []).forEach((link) => {
+  links.forEach((link) => {
     const categoryName = categoryMap.get(link.category_id);
 
     if (!categoryName) return;
 
     const existing = linksMap.get(link.competition_id) ?? [];
 
-    existing.push(categoryName);
+    if (!existing.includes(categoryName)) {
+      existing.push(categoryName);
+    }
 
     linksMap.set(link.competition_id, existing);
   });
 
+  // SPORTS competitions are included along with STAGE and OFF_STAGE.
   const competitions = competitionsData.map((item) => ({
     id: item.id,
     name: item.name,
-    description: item.description ?? "",
     competition_category: item.competition_category ?? "",
     competition_section: item.competition_section ?? "",
     competition_type: item.competition_type ?? "",
-    status: item.status ?? "",
     eligible_categories: linksMap.get(item.id) ?? [],
   }));
 

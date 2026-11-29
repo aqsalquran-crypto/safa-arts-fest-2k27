@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useMemo, useState } from "react";
@@ -6,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   saveFestScore,
   deleteFestScore,
+  updateSportsPoints,
 } from "./actions";
 
 type Category = {
@@ -27,10 +27,16 @@ type Score = {
   balagha_points: number;
 };
 
+type SportsScore = {
+  team: string;
+  points: number;
+};
+
 type Props = {
   competitions: Competition[];
   categories: Category[];
   scores: Score[];
+  sportsScores: SportsScore[];
   error?: string;
 };
 
@@ -42,7 +48,9 @@ const FEST_CATEGORIES = [
 ];
 
 const normalize = (value: string) =>
-  value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^A-Z]/gi, "")
     .toUpperCase();
 
@@ -50,6 +58,7 @@ export default function ScoreboardClient({
   competitions,
   categories,
   scores,
+  sportsScores,
   error = "",
 }: Props) {
   const router = useRouter();
@@ -62,6 +71,19 @@ export default function ScoreboardClient({
   const [drafts, setDrafts] = useState<
     Record<string, { fasaha: string; balagha: string }>
   >({});
+
+  // SPORTS POINTS INPUTS
+  const [fasahaSports, setFasahaSports] = useState(
+    String(
+      sportsScores.find((score) => score.team === "FASAHA")?.points ?? 0
+    )
+  );
+
+  const [balaghaSports, setBalaghaSports] = useState(
+    String(
+      sportsScores.find((score) => score.team === "BALAGHA")?.points ?? 0
+    )
+  );
 
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -112,6 +134,8 @@ export default function ScoreboardClient({
     const balaghaPoints = Number(balagha);
 
     if (
+      fasaha.trim() === "" ||
+      balagha.trim() === "" ||
       !Number.isSafeInteger(fasahaPoints) ||
       !Number.isSafeInteger(balaghaPoints) ||
       fasahaPoints < 0 ||
@@ -145,10 +169,15 @@ export default function ScoreboardClient({
   async function handleUpdate(score: Score) {
     const draft = drafts[score.id];
 
-    const fasahaPoints = Number(draft?.fasaha ?? score.fasaha_points);
-    const balaghaPoints = Number(draft?.balagha ?? score.balagha_points);
+    const fasahaValue = draft?.fasaha ?? String(score.fasaha_points);
+    const balaghaValue = draft?.balagha ?? String(score.balagha_points);
+
+    const fasahaPoints = Number(fasahaValue);
+    const balaghaPoints = Number(balaghaValue);
 
     if (
+      fasahaValue.trim() === "" ||
+      balaghaValue.trim() === "" ||
       !Number.isSafeInteger(fasahaPoints) ||
       !Number.isSafeInteger(balaghaPoints) ||
       fasahaPoints < 0 ||
@@ -200,6 +229,34 @@ export default function ScoreboardClient({
     }
   }
 
+  // SAVE OR UPDATE SPORTS POINTS
+  async function handleSportsUpdate(team: "FASAHA" | "BALAGHA") {
+    const value = team === "FASAHA" ? fasahaSports : balaghaSports;
+    const points = Number(value);
+
+    if (
+      value.trim() === "" ||
+      !Number.isSafeInteger(points) ||
+      points < 0 ||
+      points > 1000000
+    ) {
+      setMessage("Enter valid non-negative whole sports points.");
+      return;
+    }
+
+    setBusy(true);
+    setMessage("");
+
+    const result = await updateSportsPoints(team, points);
+
+    setBusy(false);
+    setMessage(result.message);
+
+    if (result.success) {
+      router.refresh();
+    }
+  }
+
   return (
     <main className="min-h-screen bg-[#0b0b0b] px-5 py-12 text-white sm:px-10">
       <div className="mx-auto max-w-6xl">
@@ -222,6 +279,7 @@ export default function ScoreboardClient({
           <a
             href="/leaderboard"
             target="_blank"
+            rel="noreferrer"
             className="rounded-lg border border-white/15 px-5 py-3 text-sm text-green-400 hover:border-green-400"
           >
             View Public Leaderboard ↗
@@ -292,7 +350,101 @@ export default function ScoreboardClient({
           </div>
         </div>
 
-        {/* ADD SCORE */}
+        {/* ====================================== */}
+        {/* SPORTS POINTS MANAGEMENT */}
+        {/* ====================================== */}
+
+        <section className="mt-12 overflow-hidden rounded-2xl border border-yellow-500/20 bg-white/[0.03]">
+          <div className="border-b border-white/10 p-6 sm:p-8">
+            <p className="text-sm font-semibold tracking-[0.25em] text-yellow-400">
+              SAFA SPORTS MEET
+            </p>
+
+            <h2 className="mt-3 text-2xl font-extrabold sm:text-3xl">
+              Sports Points Management
+            </h2>
+
+            <p className="mt-2 text-sm text-gray-400">
+              Enter and update the total sports points for each team.
+            </p>
+          </div>
+
+          <div className="grid gap-6 p-6 sm:grid-cols-2 sm:p-8">
+
+            {/* FASAHA SPORTS */}
+            <div className="rounded-2xl border border-[#168343]/50 bg-[#168343]/10 p-6">
+              <h3 className="text-2xl font-extrabold text-[#168343]">
+                FASAHA
+              </h3>
+
+              <label className="mt-6 block text-sm font-semibold text-gray-300">
+                SPORTS POINTS
+              </label>
+
+              <input
+                type="number"
+                min="0"
+                max="1000000"
+                step="1"
+                value={fasahaSports}
+                onChange={(event) => setFasahaSports(event.target.value)}
+                disabled={busy}
+                className="mt-3 w-full rounded-xl border border-white/10 bg-[#151515] px-5 py-4 text-3xl font-extrabold text-white outline-none focus:border-[#168343] disabled:opacity-50"
+                placeholder="0"
+              />
+
+              <button
+                type="button"
+                onClick={() => handleSportsUpdate("FASAHA")}
+                disabled={busy}
+                className="mt-5 w-full rounded-xl bg-[#168343] px-5 py-4 font-bold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {busy ? "Saving..." : "Save / Update FASAHA"}
+              </button>
+            </div>
+
+            {/* BALAGHA SPORTS */}
+            <div className="rounded-2xl border border-[#2463C7]/50 bg-[#2463C7]/10 p-6">
+              <h3 className="text-2xl font-extrabold text-[#2463C7]">
+                BALAGHA
+              </h3>
+
+              <label className="mt-6 block text-sm font-semibold text-gray-300">
+                SPORTS POINTS
+              </label>
+
+              <input
+                type="number"
+                min="0"
+                max="1000000"
+                step="1"
+                value={balaghaSports}
+                onChange={(event) => setBalaghaSports(event.target.value)}
+                disabled={busy}
+                className="mt-3 w-full rounded-xl border border-white/10 bg-[#151515] px-5 py-4 text-3xl font-extrabold text-white outline-none focus:border-[#2463C7] disabled:opacity-50"
+                placeholder="0"
+              />
+
+              <button
+                type="button"
+                onClick={() => handleSportsUpdate("BALAGHA")}
+                disabled={busy}
+                className="mt-5 w-full rounded-xl bg-[#2463C7] px-5 py-4 font-bold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {busy ? "Saving..." : "Save / Update BALAGHA"}
+              </button>
+            </div>
+          </div>
+
+          <div className="border-t border-white/10 bg-white/[0.02] p-5">
+            <p className="text-sm leading-6 text-gray-400">
+              Updating Sports Points will automatically update the Sports
+              Points board and Overall Points on the public leaderboard.
+            </p>
+          </div>
+        </section>
+
+        {/* ADD ARTS FEST SCORE */}
         <section className="mt-10 rounded-2xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
           <h2 className="text-xl font-bold">Add Competition Score</h2>
 
@@ -385,7 +537,7 @@ export default function ScoreboardClient({
           )}
         </section>
 
-        {/* EXISTING SCORES */}
+        {/* EXISTING ARTS FEST SCORES */}
         <section className="mt-12">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-2xl font-extrabold">
@@ -445,8 +597,7 @@ export default function ScoreboardClient({
                             setDrafts((previous) => ({
                               ...previous,
                               [score.id]: {
-                                fasaha:
-                                  event.target.value,
+                                fasaha: event.target.value,
                                 balagha:
                                   previous[score.id]?.balagha ??
                                   String(score.balagha_points),
@@ -477,8 +628,7 @@ export default function ScoreboardClient({
                                 fasaha:
                                   previous[score.id]?.fasaha ??
                                   String(score.fasaha_points),
-                                balagha:
-                                  event.target.value,
+                                balagha: event.target.value,
                               },
                             }))
                           }

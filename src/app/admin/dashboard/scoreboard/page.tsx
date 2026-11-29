@@ -1,8 +1,12 @@
-
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { createClient } from "../../../../utils/supabase-server";
 import ScoreboardClient from "./ScoreboardClient";
+
+type SportsScore = {
+  team: string;
+  points: number;
+};
 
 async function ScoreboardData() {
   await connection();
@@ -14,6 +18,7 @@ async function ScoreboardData() {
     { data: categoryLinks, error: categoryError },
     { data: categoryRows, error: categoryRowsError },
     { data: scoreRows, error: scoreError },
+    { data: sportsRows, error: sportsError },
   ] = await Promise.all([
     supabase
       .from("competitions")
@@ -33,6 +38,10 @@ async function ScoreboardData() {
       .from("fest_scores")
       .select("id, category, competition_id, fasaha_points, balagha_points")
       .order("created_at"),
+
+    supabase
+      .from("sports_team_scores")
+      .select("team, points"),
   ]);
 
   const categories = (categoryRows ?? []).map((item) => ({
@@ -57,18 +66,21 @@ async function ScoreboardData() {
   }));
 
   const scores = scoreRows ?? [];
+  const sportsScores = (sportsRows ?? []) as SportsScore[];
 
   const error =
     competitionError ||
     categoryError ||
     categoryRowsError ||
-    scoreError;
+    scoreError ||
+    sportsError;
 
   return (
     <ScoreboardClient
       competitions={competitions}
       categories={categories}
       scores={scores}
+      sportsScores={sportsScores}
       error={error?.message ?? ""}
     />
   );

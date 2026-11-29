@@ -18,6 +18,11 @@ type Score = {
   competition: { name: string } | null;
 };
 
+type SportsScore = {
+  team: string;
+  points: number;
+};
+
 const teams = [
   { name: "FASAHA", color: "#168343" },
   { name: "BALAGHA", color: "#2463C7" },
@@ -28,35 +33,59 @@ async function LeaderboardData() {
 
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("fest_scores")
-    .select(`
-      id,
-      category,
-      fasaha_points,
-      balagha_points,
-      competition:competitions(name)
-    `)
-    .order("created_at", { ascending: true });
+  const [
+    { data, error },
+    { data: sportsData, error: sportsError },
+  ] = await Promise.all([
+    supabase
+      .from("fest_scores")
+      .select(`
+        id,
+        category,
+        fasaha_points,
+        balagha_points,
+        competition:competitions(name)
+      `)
+      .order("created_at", { ascending: true }),
+
+    supabase
+      .from("sports_team_scores")
+      .select("team, points"),
+  ]);
 
   if (error) {
-    console.error(
-      "LEADERBOARD ERROR DETAILS:",
-      JSON.stringify(error, Object.getOwnPropertyNames(error))
-    );
+    console.error("LEADERBOARD ERROR:", error);
+  }
+
+  if (sportsError) {
+    console.error("SPORTS SCORE ERROR:", sportsError);
   }
 
   const scores = (data ?? []) as unknown as Score[];
+  const sportsScores = (sportsData ?? []) as SportsScore[];
 
+  const getSportsPoints = (team: string) => {
+    return sportsScores.find((score) => score.team === team)?.points ?? 0;
+  };
+
+  // ARTS POINTS
   const totalFasaha = scores.reduce(
-    (sum, score) => sum + score.fasaha_points,
+    (sum, score) => sum + Number(score.fasaha_points || 0),
     0
   );
 
   const totalBalagha = scores.reduce(
-    (sum, score) => sum + score.balagha_points,
+    (sum, score) => sum + Number(score.balagha_points || 0),
     0
   );
+
+  // SPORTS POINTS
+  const fasahaSports = getSportsPoints("FASAHA");
+  const balaghaSports = getSportsPoints("BALAGHA");
+
+  // FINAL OVERALL POINTS = ARTS + SPORTS
+  const finalFasaha = totalFasaha + fasahaSports;
+  const finalBalagha = totalBalagha + balaghaSports;
 
   return (
     <main className="min-h-screen bg-[#0b0b0b] px-5 py-16 text-white sm:px-10">
@@ -78,8 +107,8 @@ async function LeaderboardData() {
           {teams.map((team) => {
             const points =
               team.name === "FASAHA"
-                ? totalFasaha
-                : totalBalagha;
+                ? finalFasaha
+                : finalBalagha;
 
             return (
               <div
@@ -109,6 +138,58 @@ async function LeaderboardData() {
           })}
         </div>
 
+        {/* SPORTS POINTS BOARD */}
+        <section className="mt-12 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04]">
+          <div className="border-b border-white/10 p-6 text-center">
+            <p className="text-sm font-semibold tracking-[0.3em] text-yellow-400">
+              SAFA SPORTS MEET
+            </p>
+
+            <h2 className="mt-2 text-3xl font-extrabold">
+              SPORTS POINTS
+            </h2>
+
+            <p className="mt-2 text-sm text-gray-400">
+              Total sports points of both teams
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 p-6 sm:gap-6 sm:p-8">
+            {teams.map((team) => {
+              const points =
+                team.name === "FASAHA"
+                  ? fasahaSports
+                  : balaghaSports;
+
+              return (
+                <div
+                  key={team.name}
+                  className="rounded-xl border p-5 text-center sm:p-8"
+                  style={{
+                    borderColor: `${team.color}80`,
+                    backgroundColor: `${team.color}12`,
+                  }}
+                >
+                  <h3
+                    className="text-xl font-extrabold sm:text-2xl"
+                    style={{ color: team.color }}
+                  >
+                    {team.name}
+                  </h3>
+
+                  <p className="mt-5 text-xs font-semibold tracking-wider text-gray-400 sm:text-sm">
+                    SPORTS POINTS
+                  </p>
+
+                  <p className="mt-2 text-4xl font-extrabold sm:text-5xl">
+                    {points}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
         {/* CATEGORY SCOREBOARDS */}
         <div className="mt-16">
           <h2 className="mb-8 text-2xl font-extrabold">
@@ -122,12 +203,12 @@ async function LeaderboardData() {
               );
 
               const fasahaTotal = categoryScores.reduce(
-                (sum, score) => sum + score.fasaha_points,
+                (sum, score) => sum + Number(score.fasaha_points || 0),
                 0
               );
 
               const balaghaTotal = categoryScores.reduce(
-                (sum, score) => sum + score.balagha_points,
+                (sum, score) => sum + Number(score.balagha_points || 0),
                 0
               );
 
@@ -212,7 +293,7 @@ async function LeaderboardData() {
         </div>
 
         <p className="mt-10 text-center text-sm text-gray-500">
-          Official FANNUR FIESTA 2K27 Scoreboard
+          Official SAFA ARTS FEST 2K27 Scoreboard
         </p>
       </div>
     </main>

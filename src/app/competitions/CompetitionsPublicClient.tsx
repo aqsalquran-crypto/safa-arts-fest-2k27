@@ -27,6 +27,7 @@ const competitionCategories = [
 const competitionSections = [
   "STAGE",
   "OFF_STAGE",
+  "SPORTS",
 ];
 
 export default function CompetitionsPublicClient({
@@ -39,13 +40,7 @@ export default function CompetitionsPublicClient({
   const [section, setSection] = useState("All Sections");
 
   const filteredCompetitions = useMemo(() => {
-    // Hide SPORTS competitions from the public page.
-    // They remain available in the database and admin dashboard.
     return competitions.filter((competition) => {
-      if (competition.competition_section === "SPORTS") {
-        return false;
-      }
-
       const searchText = search.toLowerCase();
 
       const matchesSearch =
@@ -74,9 +69,7 @@ export default function CompetitionsPublicClient({
     });
   }, [competitions, search, type, category, section]);
 
-  const visibleCompetitionsCount = competitions.filter(
-    (competition) => competition.competition_section !== "SPORTS"
-  ).length;
+  const visibleCompetitionsCount = competitions.length;
 
   return (
     <main className="min-h-screen bg-[#0b0b0b] px-5 py-16 text-white sm:px-10">
@@ -128,7 +121,9 @@ export default function CompetitionsPublicClient({
                 <option key={item} value={item}>
                   {item === "STAGE"
                     ? "Stage Competition"
-                    : "Off Stage Competition"}
+                    : item === "OFF_STAGE"
+                      ? "Off Stage Competition"
+                      : "Sports Competition"}
                 </option>
               ))}
             </select>
@@ -194,7 +189,9 @@ export default function CompetitionsPublicClient({
                       ? "Stage Competition"
                       : competition.competition_section === "OFF_STAGE"
                         ? "Off Stage Competition"
-                        : "Section not assigned"}
+                        : competition.competition_section === "SPORTS"
+                          ? "Sports Competition"
+                          : "Section not assigned"}
                   </p>
                 )}
 
@@ -227,7 +224,8 @@ export default function CompetitionsPublicClient({
 
         {!error && (
           <p className="mt-6 text-sm text-gray-500">
-            Showing {filteredCompetitions.length} of {visibleCompetitionsCount} public competitions
+            Showing {filteredCompetitions.length} of{" "}
+            {visibleCompetitionsCount} public competitions
           </p>
         )}
       </div>
