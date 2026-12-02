@@ -26,8 +26,6 @@ type QuizStatus = {
   is_correct?: boolean;
   points?: number;
   correct_option?: number;
-  started_at?: string;
-  expires_at?: string;
   remaining_seconds?: number;
   expired?: boolean;
 };
@@ -44,6 +42,15 @@ type Props = {
 };
 
 type LoginMode = "login" | "activate";
+
+const inputClass =
+  "w-full rounded-2xl border border-white/10 bg-black/30 px-5 py-4 text-white outline-none transition duration-200 placeholder:text-white/30 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/20 disabled:opacity-50";
+
+const primaryButtonClass =
+  "w-full rounded-2xl bg-emerald-400 px-5 py-4 font-bold text-slate-950 shadow-lg shadow-emerald-500/10 transition duration-200 hover:bg-emerald-300 hover:shadow-emerald-500/20 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40";
+
+const cardClass =
+  "rounded-3xl border border-white/10 bg-slate-900/70 shadow-2xl shadow-black/20 backdrop-blur-xl";
 
 export default function DailyQuizClient({ quiz, error }: Props) {
   const [tagNumber, setTagNumber] = useState("");
@@ -69,22 +76,6 @@ export default function DailyQuizClient({ quiz, error }: Props) {
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Countdown: the server remains the source of truth.
-  useEffect(() => {
-    if (remainingSeconds === null || remainingSeconds <= 0) {
-      return;
-    }
-
-    const interval = window.setInterval(() => {
-      setRemainingSeconds((current) => {
-        if (current === null) return null;
-        return Math.max(0, current - 1);
-      });
-    }, 1000);
-
-    return () => window.clearInterval(interval);
-  }, [remainingSeconds]);
-
   function showError(text: string) {
     setMessageType("error");
     setMessage(text);
@@ -93,6 +84,30 @@ export default function DailyQuizClient({ quiz, error }: Props) {
   function showSuccess(text: string) {
     setMessageType("success");
     setMessage(text);
+  }
+
+  function applyQuizStatus(status: QuizStatus) {
+    setQuizStatus(status);
+
+    setSelectedOption(
+      typeof status.selected_option === "number"
+        ? status.selected_option
+        : null
+    );
+
+    if (
+      status.status === "PUBLISHED" &&
+      !status.has_submitted &&
+      typeof status.remaining_seconds === "number"
+    ) {
+      setRemainingSeconds(
+        status.expired
+          ? 0
+          : Math.max(0, Math.min(30, status.remaining_seconds))
+      );
+    } else {
+      setRemainingSeconds(null);
+    }
   }
 
   async function loadClosedResults(quizId: string) {
@@ -114,29 +129,91 @@ export default function DailyQuizClient({ quiz, error }: Props) {
     }
   }
 
-  function applyQuizStatus(status: QuizStatus) {
-    setQuizStatus(status);
+  // Countdown display. The server remains the authority for submission timing.
+  useEffect(() => {
+    if (remainingSeconds === null || remainingSeconds <= 0) return;
 
-    setSelectedOption(
-      typeof status.selected_option === "number"
-        ? status.selected_option
-        : null
-    );
+    const interval = window.setInterval(() => {
+      setRemainingSeconds((current) => {
+        if (current === null) return null;
+        return Math.max(0, current - 1);
+      });
+    }, 1000);
 
+    return () => window.clearInterval(interval);
+  }, [remainingSeconds]);
+
+  // Check whether the admin has closed the quiz.
+  // Leaderboard and correct answer are fetched only after CLOSED is confirmed.
+  useEffect(() => {
     if (
-      typeof status.remaining_seconds === "number" &&
-      status.status === "PUBLISHED" &&
-      !status.has_submitted
+      !quiz ||
+      !activeTag ||
+      !activePin ||
+      quizStatus?.status !== "PUBLISHED"
     ) {
-      setRemainingSeconds(
-        status.expired
-          ? 0
-          : Math.max(0, status.remaining_seconds)
-      );
-    } else {
-      setRemainingSeconds(null);
+      return;
     }
-  }
+
+    // Capture non-null values before entering the async function.
+    const quizId = quiz.id;
+    const currentTag = activeTag;
+    const currentPin = activePin;
+
+    let cancelled = false;
+    let refreshing = false;
+
+    async function checkForClosure() {
+      if (refreshing || cancelled) return;
+
+      refreshing = true;
+
+      try {
+        const result = await checkDailyQuizStatus(
+          currentTag,
+          currentPin,
+          quizId
+        );
+
+        if (cancelled || !result.success || !result.data) return;
+
+        if (result.data.status === "CLOSED") {
+          setQuizStatus(result.data);
+          setRemainingSeconds(null);
+
+          const [boardResult, answerResult] = await Promise.all([
+            getDailyQuizLeaderboard(quizId),
+            getClosedCorrectOption(quizId),
+          ]);
+
+          if (cancelled) return;
+
+          if (boardResult.success) {
+            setLeaderboard(boardResult.data ?? []);
+          }
+
+          if (answerResult.success) {
+            setCorrectOption(answerResult.data ?? null);
+          }
+        }
+      } catch (error) {
+        console.error("Daily Quiz status refresh failed:", error);
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    void checkForClosure();
+
+    const interval = window.setInterval(() => {
+      void checkForClosure();
+    }, 5000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [quiz, activeTag, activePin, quizStatus?.status]);
 
   async function handleLogin() {
     if (loading || !quiz) return;
@@ -214,7 +291,6 @@ export default function DailyQuizClient({ quiz, error }: Props) {
     setMessage("");
 
     try {
-      // Activation is independent of whether a quiz exists.
       const activationResult = await activateDailyQuizPin(
         tag,
         code,
@@ -228,8 +304,6 @@ export default function DailyQuizClient({ quiz, error }: Props) {
         return;
       }
 
-      // No question published: do not create a quiz session.
-      // Therefore, no timer starts here.
       if (!quiz) {
         setLoginMode("login");
         setActivationCode("");
@@ -240,11 +314,9 @@ export default function DailyQuizClient({ quiz, error }: Props) {
         showSuccess(
           "PIN activated successfully! You can log in when today's question is published."
         );
-
         return;
       }
 
-      // A quiz exists: retrieve the student's quiz status.
       const statusResult = await checkDailyQuizStatus(
         tag,
         newPin,
@@ -257,11 +329,9 @@ export default function DailyQuizClient({ quiz, error }: Props) {
 
       if (!statusResult.success || !statusResult.data) {
         setLoginMode("login");
-
         showSuccess(
           "PIN created successfully. Please sign in using Student Login."
         );
-
         return;
       }
 
@@ -320,7 +390,6 @@ export default function DailyQuizClient({ quiz, error }: Props) {
           showError(result.message || "Submission failed.");
         }
 
-        // Refresh server status without restarting the timer.
         const statusResult = await checkDailyQuizStatus(
           activeTag,
           activePin,
@@ -383,14 +452,11 @@ export default function DailyQuizClient({ quiz, error }: Props) {
   }
 
   function formatDate(date: string) {
-    return new Date(`${date}T00:00:00`).toLocaleDateString(
-      "en-IN",
-      {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      }
-    );
+    return new Date(`${date}T00:00:00`).toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
   }
 
   function formatTime(seconds: number) {
@@ -407,231 +473,255 @@ export default function DailyQuizClient({ quiz, error }: Props) {
     !quizStatus.has_submitted &&
     (quizStatus.expired === true || remainingSeconds === 0);
 
+  function MessageBox() {
+    if (!message) return null;
+
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className={`rounded-2xl border px-4 py-3 text-sm leading-relaxed ${
+          messageType === "success"
+            ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-300"
+            : "border-red-400/20 bg-red-400/10 text-red-300"
+        }`}
+      >
+        {message}
+      </div>
+    );
+  }
+
+  function ActivationForm() {
+    return (
+      <div className="mx-auto max-w-md">
+        <div className="mb-7 text-center">
+          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-emerald-400/20 bg-emerald-400/10 text-3xl">
+            🔐
+          </div>
+
+          <h2 className="font-[family-name:var(--font-anek-malayalam)] text-2xl font-bold">
+            Create Your PIN
+          </h2>
+
+          <p className="mt-2 text-sm leading-relaxed text-white/50">
+            Enter the Activation Code provided by your admin and create
+            your private 6-digit PIN.
+          </p>
+        </div>
+
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleActivation();
+          }}
+        >
+          <input
+            type="text"
+            value={tagNumber}
+            onChange={(event) => setTagNumber(event.target.value)}
+            placeholder="Enter your Tag Number"
+            autoComplete="off"
+            disabled={loading}
+            required
+            className={inputClass}
+          />
+
+          <input
+            type="text"
+            value={activationCode}
+            onChange={(event) =>
+              setActivationCode(event.target.value.toUpperCase())
+            }
+            placeholder="Enter your Activation Code"
+            autoComplete="off"
+            disabled={loading}
+            required
+            className={inputClass}
+          />
+
+          <input
+            type="password"
+            inputMode="numeric"
+            pattern="[0-9]{6}"
+            maxLength={6}
+            value={newPin}
+            onChange={(event) =>
+              setNewPin(event.target.value.replace(/\D/g, "").slice(0, 6))
+            }
+            placeholder="Create 6-digit PIN"
+            autoComplete="new-password"
+            disabled={loading}
+            required
+            className={`${inputClass} tracking-[0.35em]`}
+          />
+
+          <input
+            type="password"
+            inputMode="numeric"
+            pattern="[0-9]{6}"
+            maxLength={6}
+            value={confirmPin}
+            onChange={(event) =>
+              setConfirmPin(
+                event.target.value.replace(/\D/g, "").slice(0, 6)
+              )
+            }
+            placeholder="Confirm 6-digit PIN"
+            autoComplete="new-password"
+            disabled={loading}
+            required
+            className={`${inputClass} tracking-[0.35em]`}
+          />
+
+          <MessageBox />
+
+          <button
+            type="submit"
+            disabled={loading}
+            className={primaryButtonClass}
+          >
+            {loading ? "Activating..." : "Activate PIN"}
+          </button>
+        </form>
+
+        <div className="mt-6 border-t border-white/10 pt-5 text-center">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => changeLoginMode("login")}
+            className="text-sm font-semibold text-emerald-300 transition hover:text-emerald-200 disabled:opacity-50"
+          >
+            Back to Student Login
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (error) {
     return (
-      <main className="daily-quiz-page min-h-screen px-4 py-12 sm:px-6">
-        <p className="text-red-400">
-          Unable to load Daily Quiz. Please try again later.
-        </p>
+      <main className="daily-quiz-page flex min-h-screen items-center justify-center px-4 py-12">
+        <div className={`${cardClass} w-full max-w-lg p-8 text-center`}>
+          <div className="mb-4 text-4xl">⚠️</div>
+          <h1 className="text-xl font-bold text-red-300">
+            Unable to load Daily Quiz
+          </h1>
+          <p className="mt-3 text-sm text-white/50">
+            Please try again later.
+          </p>
+        </div>
       </main>
     );
   }
 
   return (
-    <main className="daily-quiz-page min-h-screen px-4 py-12 sm:px-6">
-      <div className="mx-auto max-w-3xl">
-        {/* Header */}
-        <div className="mb-10 text-center">
-          <p className="mb-3 text-sm font-semibold uppercase tracking-[0.35em] text-emerald-400">
-            WAQOOLU 2K27
-          </p>
+    <main className="daily-quiz-page relative min-h-screen overflow-hidden px-4 py-10 text-white sm:px-6 sm:py-16">
+      <div className="pointer-events-none absolute -left-32 top-20 h-72 w-72 rounded-full bg-emerald-500/10 blur-3xl" />
+      <div className="pointer-events-none absolute -right-32 top-96 h-80 w-80 rounded-full bg-teal-500/10 blur-3xl" />
 
-          <h1 className="font-[family-name:var(--font-anek-malayalam)] text-4xl font-bold sm:text-5xl">
-            Daily Quiz
+      <div className="relative mx-auto max-w-3xl">
+        <header className="mb-10 text-center sm:mb-12">
+          <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-4 py-2">
+            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.8)]" />
+            <span className="text-xs font-bold uppercase tracking-[0.25em] text-emerald-300">
+              WAQOOLU 2K27
+            </span>
+          </div>
+
+          <h1 className="font-[family-name:var(--font-anek-malayalam)] text-4xl font-extrabold tracking-tight sm:text-6xl">
+            Daily <span className="text-emerald-400">Quiz</span>
           </h1>
 
-          <p className="mt-3 text-sm text-white/50">
+          <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-white/50 sm:text-base">
             One question. Every day. Test your knowledge.
           </p>
-        </div>
 
-        {/* No published question: activation is still available. */}
+          <div className="mx-auto mt-7 h-px w-24 bg-gradient-to-r from-transparent via-emerald-400/70 to-transparent" />
+        </header>
+
         {!quiz ? (
-          <div className="rounded-3xl border border-white/10 bg-white/[0.04] p-6 sm:p-10">
-            <div className="mb-5 text-center">
-              <div className="mb-5 text-5xl">🧠</div>
+          <section className={`${cardClass} p-6 sm:p-10`}>
+            <div className="mx-auto max-w-lg text-center">
+              <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-3xl border border-emerald-400/20 bg-emerald-400/10 text-4xl">
+                🧠
+              </div>
 
-              <h2 className="font-[family-name:var(--font-anek-malayalam)] text-2xl font-bold">
+              <span className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">
+                Daily Challenge
+              </span>
+
+              <h2 className="mt-3 font-[family-name:var(--font-anek-malayalam)] text-2xl font-bold sm:text-3xl">
                 Today&apos;s Quiz
               </h2>
 
               <p className="mt-3 text-sm leading-relaxed text-white/50">
-                Today&apos;s question has not been published yet.
-                You can activate your PIN now and return when the
-                question becomes available.
+                Today&apos;s question has not been published yet. You can
+                activate your PIN now and return when the question becomes
+                available.
               </p>
             </div>
 
-            {loginMode === "login" ? (
-              <div className="mx-auto mt-8 max-w-md text-center">
-                {message && (
-                  <p
-                    role="status"
-                    aria-live="polite"
-                    className={`mb-5 rounded-xl border p-4 text-sm leading-relaxed ${
-                      messageType === "success"
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                        : "border-red-500/30 bg-red-500/10 text-red-400"
-                    }`}
-                  >
-                    {message}
+            <div className="mx-auto mt-9 max-w-md">
+              {loginMode === "login" ? (
+                <div className="text-center">
+                  <MessageBox />
+
+                  <p className="mt-5 text-sm text-white/50">
+                    First time using Daily Quiz?
                   </p>
-                )}
 
-                <p className="text-sm text-white/50">
-                  First time using Daily Quiz?
-                </p>
-
-                <button
-                  type="button"
-                  onClick={() => changeLoginMode("activate")}
-                  className="mt-4 w-full rounded-xl bg-emerald-500 px-5 py-4 font-bold text-black transition hover:bg-emerald-400"
-                >
-                  Activate Your PIN
-                </button>
-              </div>
-            ) : (
-              <div className="mx-auto mt-8 max-w-md">
-                <h3 className="font-[family-name:var(--font-anek-malayalam)] text-center text-2xl font-bold">
-                  Create Your PIN
-                </h3>
-
-                <p className="mt-2 text-center text-sm leading-relaxed text-white/50">
-                  Enter the Activation Code provided by your admin.
-                  Create a private 6-digit PIN for future quiz logins.
-                </p>
-
-                <form
-                  className="mt-6 space-y-4"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    handleActivation();
-                  }}
-                >
-                  <input
-                    type="text"
-                    value={tagNumber}
-                    onChange={(event) =>
-                      setTagNumber(event.target.value)
-                    }
-                    placeholder="Enter your Tag Number"
-                    autoComplete="off"
-                    disabled={loading}
-                    required
-                    className="w-full rounded-xl border border-white/10 bg-black/40 px-5 py-4 text-white outline-none transition placeholder:text-white/30 focus:border-emerald-500 disabled:opacity-50"
-                  />
-
-                  <input
-                    type="text"
-                    value={activationCode}
-                    onChange={(event) =>
-                      setActivationCode(
-                        event.target.value.toUpperCase()
-                      )
-                    }
-                    placeholder="Enter your Activation Code"
-                    autoComplete="off"
-                    disabled={loading}
-                    required
-                    className="w-full rounded-xl border border-white/10 bg-black/40 px-5 py-4 text-white outline-none transition placeholder:text-white/30 focus:border-emerald-500 disabled:opacity-50"
-                  />
-
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    pattern="[0-9]{6}"
-                    maxLength={6}
-                    value={newPin}
-                    onChange={(event) =>
-                      setNewPin(
-                        event.target.value
-                          .replace(/\D/g, "")
-                          .slice(0, 6)
-                      )
-                    }
-                    placeholder="Create 6-digit PIN"
-                    autoComplete="new-password"
-                    disabled={loading}
-                    required
-                    className="w-full rounded-xl border border-white/10 bg-black/40 px-5 py-4 tracking-[0.35em] text-white outline-none transition placeholder:tracking-normal placeholder:text-white/30 focus:border-emerald-500 disabled:opacity-50"
-                  />
-
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    pattern="[0-9]{6}"
-                    maxLength={6}
-                    value={confirmPin}
-                    onChange={(event) =>
-                      setConfirmPin(
-                        event.target.value
-                          .replace(/\D/g, "")
-                          .slice(0, 6)
-                      )
-                    }
-                    placeholder="Confirm 6-digit PIN"
-                    autoComplete="new-password"
-                    disabled={loading}
-                    required
-                    className="w-full rounded-xl border border-white/10 bg-black/40 px-5 py-4 tracking-[0.35em] text-white outline-none transition placeholder:tracking-normal placeholder:text-white/30 focus:border-emerald-500 disabled:opacity-50"
-                  />
-
-                  {message && (
-                    <p
-                      role="alert"
-                      className={`text-sm leading-relaxed ${
-                        messageType === "success"
-                          ? "text-emerald-400"
-                          : "text-red-400"
-                      }`}
-                    >
-                      {message}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full rounded-xl bg-emerald-500 px-5 py-4 font-bold text-black transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {loading ? "Activating..." : "Activate PIN"}
-                  </button>
-                </form>
-
-                <div className="mt-6 border-t border-white/10 pt-5 text-center">
                   <button
                     type="button"
-                    disabled={loading}
-                    onClick={() => changeLoginMode("login")}
-                    className="text-sm font-bold text-emerald-400 transition hover:text-emerald-300 disabled:opacity-50"
+                    onClick={() => changeLoginMode("activate")}
+                    className={`${primaryButtonClass} mt-4`}
                   >
-                    Back
+                    Activate Your PIN
                   </button>
                 </div>
-              </div>
-            )}
-          </div>
+              ) : (
+                <ActivationForm />
+              )}
+            </div>
+          </section>
         ) : (
           <div className="space-y-6">
-            {/* Quiz information */}
-            <div className="rounded-3xl border border-white/10 bg-white/[0.04] p-6 sm:p-8">
-              <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-                <span className="rounded-full bg-emerald-500/10 px-4 py-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
+            <section className={`${cardClass} overflow-hidden`}>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-6 py-5 sm:px-8">
+                <span className="inline-flex items-center gap-2 rounded-full bg-emerald-400/10 px-4 py-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
                   Daily Challenge
                 </span>
 
-                <span className="text-sm text-white/40">
+                <span className="text-xs font-medium text-white/40 sm:text-sm">
                   {formatDate(quiz.quiz_date)}
                 </span>
               </div>
 
-              {!activeTag ? (
-                <div>
-                  {loginMode === "login" ? (
-                    <>
-                      <h2 className="font-[family-name:var(--font-anek-malayalam)] text-2xl font-bold">
-                        Student Login
-                      </h2>
+              <div className="p-6 sm:p-8">
+                {!activeTag ? (
+                  loginMode === "login" ? (
+                    <div className="mx-auto max-w-md">
+                      <div className="mb-7 text-center">
+                        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-emerald-400/20 bg-emerald-400/10 text-3xl">
+                          👤
+                        </div>
 
-                      <p className="mt-2 text-sm text-white/50">
-                        Enter your Tag Number and 6-digit PIN to participate.
-                      </p>
+                        <h2 className="font-[family-name:var(--font-anek-malayalam)] text-2xl font-bold sm:text-3xl">
+                          Student Login
+                        </h2>
+
+                        <p className="mt-2 text-sm leading-relaxed text-white/50">
+                          Enter your Tag Number and 6-digit PIN to
+                          participate.
+                        </p>
+                      </div>
 
                       <form
-                        className="mt-6 space-y-4"
+                        className="space-y-4"
                         onSubmit={(event) => {
                           event.preventDefault();
-                          handleLogin();
+                          void handleLogin();
                         }}
                       >
                         <input
@@ -644,7 +734,7 @@ export default function DailyQuizClient({ quiz, error }: Props) {
                           autoComplete="off"
                           required
                           disabled={loading}
-                          className="w-full rounded-xl border border-white/10 bg-black/40 px-5 py-4 text-white outline-none transition placeholder:text-white/30 focus:border-emerald-500 disabled:opacity-50"
+                          className={inputClass}
                         />
 
                         <input
@@ -664,32 +754,21 @@ export default function DailyQuizClient({ quiz, error }: Props) {
                           autoComplete="current-password"
                           required
                           disabled={loading}
-                          className="w-full rounded-xl border border-white/10 bg-black/40 px-5 py-4 tracking-[0.35em] text-white outline-none transition placeholder:tracking-normal placeholder:text-white/30 focus:border-emerald-500 disabled:opacity-50"
+                          className={`${inputClass} tracking-[0.35em]`}
                         />
 
-                        {message && (
-                          <p
-                            role="alert"
-                            className={`text-sm ${
-                              messageType === "success"
-                                ? "text-emerald-400"
-                                : "text-red-400"
-                            }`}
-                          >
-                            {message}
-                          </p>
-                        )}
+                        <MessageBox />
 
                         <button
                           type="submit"
                           disabled={loading}
-                          className="w-full rounded-xl bg-emerald-500 px-5 py-4 font-bold text-black transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                          className={primaryButtonClass}
                         >
-                          {loading ? "Checking..." : "Login"}
+                          {loading ? "Checking..." : "Login to Daily Quiz"}
                         </button>
                       </form>
 
-                      <div className="mt-6 border-t border-white/10 pt-5 text-center">
+                      <div className="mt-7 border-t border-white/10 pt-6 text-center">
                         <p className="text-sm text-white/50">
                           First time using Daily Quiz?
                         </p>
@@ -697,432 +776,404 @@ export default function DailyQuizClient({ quiz, error }: Props) {
                         <button
                           type="button"
                           onClick={() => changeLoginMode("activate")}
-                          className="mt-2 text-sm font-bold text-emerald-400 transition hover:text-emerald-300"
+                          className="mt-2 text-sm font-bold text-emerald-300 transition hover:text-emerald-200"
                         >
                           Activate your PIN
                         </button>
                       </div>
-                    </>
-                  ) : (
-                    <>
-                      <h2 className="font-[family-name:var(--font-anek-malayalam)] text-2xl font-bold">
-                        Create Your PIN
-                      </h2>
-
-                      <p className="mt-2 text-sm leading-relaxed text-white/50">
-                        Enter the Activation Code provided by your admin.
-                        Create a private 6-digit PIN for future quiz logins.
-                      </p>
-
-                      <form
-                        className="mt-6 space-y-4"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          handleActivation();
-                        }}
-                      >
-                        <input
-                          type="text"
-                          value={tagNumber}
-                          onChange={(event) =>
-                            setTagNumber(event.target.value)
-                          }
-                          placeholder="Enter your Tag Number"
-                          autoComplete="off"
-                          required
-                          disabled={loading}
-                          className="w-full rounded-xl border border-white/10 bg-black/40 px-5 py-4 text-white outline-none transition placeholder:text-white/30 focus:border-emerald-500 disabled:opacity-50"
-                        />
-
-                        <input
-                          type="text"
-                          value={activationCode}
-                          onChange={(event) =>
-                            setActivationCode(
-                              event.target.value.toUpperCase()
-                            )
-                          }
-                          placeholder="Enter your Activation Code"
-                          autoComplete="off"
-                          required
-                          disabled={loading}
-                          className="w-full rounded-xl border border-white/10 bg-black/40 px-5 py-4 text-white outline-none transition placeholder:text-white/30 focus:border-emerald-500 disabled:opacity-50"
-                        />
-
-                        <input
-                          type="password"
-                          inputMode="numeric"
-                          pattern="[0-9]{6}"
-                          maxLength={6}
-                          value={newPin}
-                          onChange={(event) =>
-                            setNewPin(
-                              event.target.value
-                                .replace(/\D/g, "")
-                                .slice(0, 6)
-                            )
-                          }
-                          placeholder="Create 6-digit PIN"
-                          autoComplete="new-password"
-                          required
-                          disabled={loading}
-                          className="w-full rounded-xl border border-white/10 bg-black/40 px-5 py-4 tracking-[0.35em] text-white outline-none transition placeholder:tracking-normal placeholder:text-white/30 focus:border-emerald-500 disabled:opacity-50"
-                        />
-
-                        <input
-                          type="password"
-                          inputMode="numeric"
-                          pattern="[0-9]{6}"
-                          maxLength={6}
-                          value={confirmPin}
-                          onChange={(event) =>
-                            setConfirmPin(
-                              event.target.value
-                                .replace(/\D/g, "")
-                                .slice(0, 6)
-                            )
-                          }
-                          placeholder="Confirm 6-digit PIN"
-                          autoComplete="new-password"
-                          required
-                          disabled={loading}
-                          className="w-full rounded-xl border border-white/10 bg-black/40 px-5 py-4 tracking-[0.35em] text-white outline-none transition placeholder:tracking-normal placeholder:text-white/30 focus:border-emerald-500 disabled:opacity-50"
-                        />
-
-                        {message && (
-                          <p
-                            role="alert"
-                            className={`text-sm leading-relaxed ${
-                              messageType === "success"
-                                ? "text-emerald-400"
-                                : "text-red-400"
-                            }`}
-                          >
-                            {message}
-                          </p>
-                        )}
-
-                        <button
-                          type="submit"
-                          disabled={loading}
-                          className="w-full rounded-xl bg-emerald-500 px-5 py-4 font-bold text-black transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {loading ? "Activating..." : "Create PIN"}
-                        </button>
-                      </form>
-
-                      <div className="mt-6 border-t border-white/10 pt-5 text-center">
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={() => changeLoginMode("login")}
-                          className="text-sm font-bold text-emerald-400 transition hover:text-emerald-300 disabled:opacity-50"
-                        >
-                          Back to Student Login
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <div>
-                  {/* Logged-in student */}
-                  <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <p className="text-xs uppercase tracking-wider text-white/40">
-                        Logged in as
-                      </p>
-
-                      <p className="mt-1 font-bold text-emerald-400">
-                        {activeTag}
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      className="rounded-lg border border-white/10 px-4 py-2 text-xs font-semibold text-white/60 transition hover:border-red-400/40 hover:text-red-400"
-                    >
-                      Logout
-                    </button>
-                  </div>
-
-                  {/* Question */}
-                  <div className="mb-7 rounded-2xl bg-black/30 p-5 sm:p-7">
-                    <p className="mb-3 text-xs font-bold uppercase tracking-[0.2em] text-emerald-400">
-                      Today&apos;s Question
-                    </p>
-
-                    <h2 className="font-[family-name:var(--font-manjari)] text-xl font-bold leading-relaxed sm:text-2xl">
-                      {quiz.question}
-                    </h2>
-                  </div>
-
-                  {/* Countdown */}
-                  {quizStatus?.status === "PUBLISHED" &&
-                    !quizStatus.has_submitted && (
-                      <div
-                        className={`mb-6 rounded-2xl border p-5 text-center ${
-                          timeExpired
-                            ? "border-red-500/30 bg-red-500/10"
-                            : remainingSeconds !== null &&
-                                remainingSeconds <= 10
-                              ? "border-amber-500/30 bg-amber-500/10"
-                              : "border-emerald-500/20 bg-emerald-500/10"
-                        }`}
-                      >
-                        <p className="text-xs font-bold uppercase tracking-[0.2em] text-white/50">
-                          Time Remaining
-                        </p>
-
-                        <p
-                          className={`mt-2 font-mono text-5xl font-bold tabular-nums ${
-                            timeExpired
-                              ? "text-red-400"
-                              : remainingSeconds !== null &&
-                                  remainingSeconds <= 10
-                                ? "text-amber-400"
-                                : "text-emerald-400"
-                          }`}
-                        >
-                          {remainingSeconds === null
-                            ? "--:--"
-                            : formatTime(remainingSeconds)}
-                        </p>
-
-                        <p className="mt-2 text-xs text-white/50">
-                          You have 30 seconds to submit your answer.
-                        </p>
-                      </div>
-                    )}
-
-                  {/* Submitted answer */}
-                  {quizStatus?.has_submitted &&
-                  quizStatus.status !== "CLOSED" ? (
-                    <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-6">
-                      <div className="mb-3 text-3xl">✓</div>
-
-                      <h3 className="font-[family-name:var(--font-anek-malayalam)] text-xl font-bold text-emerald-400">
-                        Answer Submitted!
-                      </h3>
-
-                      <p className="mt-2 text-sm leading-relaxed text-white/60">
-                        Your answer has been recorded.
-                        The correct answer and Daily Leaderboard will be available after the quiz is closed.
-                      </p>
-                    </div>
-                  ) : quizStatus?.status === "CLOSED" ? (
-                    /* Closed quiz results */
-                    <div className="space-y-6">
-                      <div className="rounded-2xl border border-white/10 bg-black/30 p-6">
-                        <h3 className="font-[family-name:var(--font-anek-malayalam)] text-xl font-bold">
-                          Quiz Closed
-                        </h3>
-
-                        {quizStatus.has_submitted ? (
-                          <>
-                            <p className="mt-3 text-white/60">
-                              Your answer:
-                            </p>
-
-                            <p className="mt-1 font-[family-name:var(--font-manjari)] font-bold">
-                              {quiz.options[
-                                quizStatus.selected_option ?? -1
-                              ] ?? "Not available"}
-                            </p>
-
-                            <p className="mt-4 text-lg font-bold">
-                              {quizStatus.is_correct
-                                ? "Correct Answer!"
-                                : "Incorrect Answer"}
-                            </p>
-
-                            <p className="mt-2 text-emerald-400">
-                              Points: {quizStatus.points ?? 0}/10
-                            </p>
-                          </>
-                        ) : (
-                          <p className="mt-3 text-white/60">
-                            You did not submit an answer for today&apos;s quiz.
-                          </p>
-                        )}
-
-                        {correctOption !== null && (
-                          <div className="mt-6 border-t border-white/10 pt-5">
-                            <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                              Correct Answer
-                            </p>
-
-                            <p className="mt-2 font-[family-name:var(--font-manjari)] text-lg font-bold">
-                              {quiz.options[correctOption] ??
-                                "Answer unavailable"}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6">
-                        <h3 className="font-[family-name:var(--font-anek-malayalam)] text-2xl font-bold">
-                          Daily Leaderboard
-                        </h3>
-
-                        {leaderboard.length === 0 ? (
-                          <p className="mt-5 text-sm text-white/50">
-                            No submissions yet.
-                          </p>
-                        ) : (
-                          <div className="mt-5 space-y-3">
-                            {leaderboard.map((entry, index) => (
-                              <div
-                                key={entry.tag_number}
-                                className="flex items-center justify-between gap-3 rounded-xl bg-black/30 px-4 py-4"
-                              >
-                                <div className="flex min-w-0 items-center gap-3">
-                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-sm font-bold">
-                                    {index + 1}
-                                  </span>
-
-                                  <div className="min-w-0">
-                                    <p className="truncate font-semibold">
-                                      {entry.full_name}
-                                    </p>
-
-                                    <p className="text-xs text-white/40">
-                                      {entry.tag_number}
-                                    </p>
-                                  </div>
-                                </div>
-
-                                <p className="shrink-0 font-bold text-emerald-400">
-                                  {entry.points} pts
-                                </p>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ) : timeExpired ? (
-                    /* Time expired: no automatic submission */
-                    <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center">
-                      <div className="mb-3 text-4xl">⏱</div>
-
-                      <h3 className="font-[family-name:var(--font-anek-malayalam)] text-2xl font-bold text-red-400">
-                        TIME EXPIRED
-                      </h3>
-
-                      <p className="mt-2 text-sm font-semibold uppercase tracking-wider text-red-300">
-                        Quiz Locked
-                      </p>
-
-                      <p className="mt-4 text-sm leading-relaxed text-white/60">
-                        Your 30-second time limit has ended.
-                        No answer was submitted and no points were awarded.
-                      </p>
                     </div>
                   ) : (
-                    /* Active question */
-                    <div>
-                      <p className="mb-4 text-sm font-semibold text-white/60">
-                        Choose the correct answer:
-                      </p>
-
-                      <div className="space-y-3">
-                        {quiz.options.map((option, index) => (
-                          <button
-                            key={index}
-                            type="button"
-                            disabled={
-                              remainingSeconds === null ||
-                              remainingSeconds <= 0 ||
-                              submitting
-                            }
-                            onClick={() => setSelectedOption(index)}
-                            className={`flex w-full items-center gap-4 rounded-xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                              selectedOption === index
-                                ? "border-emerald-500 bg-emerald-500/10"
-                                : "border-white/10 bg-black/20 hover:border-white/30"
-                            }`}
-                          >
-                            <span
-                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-bold ${
-                                selectedOption === index
-                                  ? "bg-emerald-500 text-black"
-                                  : "bg-white/10 text-white/60"
-                              }`}
-                            >
-                              {String.fromCharCode(65 + index)}
-                            </span>
-
-                            <span className="font-[family-name:var(--font-manjari)] text-lg font-semibold">
-                              {option}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-
-                      {message && (
-                        <p
-                          role="alert"
-                          className={`mt-4 text-sm ${
-                            messageType === "success"
-                              ? "text-emerald-400"
-                              : "text-red-400"
-                          }`}
-                        >
-                          {message}
+                    <ActivationForm />
+                  )
+                ) : (
+                  <div>
+                    <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-white/40">
+                          Logged in as
                         </p>
-                      )}
+                        <p className="mt-1 text-lg font-bold text-emerald-300">
+                          {activeTag}
+                        </p>
+                      </div>
 
                       <button
                         type="button"
-                        onClick={handleSubmit}
-                        disabled={
-                          selectedOption === null ||
-                          submitting ||
-                          remainingSeconds === null ||
-                          remainingSeconds <= 0
-                        }
-                        className="mt-7 w-full rounded-xl bg-emerald-500 px-5 py-4 font-bold text-black transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+                        onClick={handleLogout}
+                        className="rounded-xl border border-white/10 px-4 py-2.5 text-xs font-bold text-white/60 transition hover:border-red-400/40 hover:bg-red-400/10 hover:text-red-300"
                       >
-                        {submitting ? "Submitting..." : "Submit Answer"}
+                        Logout
                       </button>
-
-                      <p className="mt-4 text-center text-xs leading-relaxed text-white/40">
-                        You can submit only once. Your answer cannot be changed after submission.
-                      </p>
                     </div>
-                  )}
-                </div>
-              )}
-            </div>
 
-            {/* Points information */}
-            <div className="grid grid-cols-2 gap-4">
-              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 text-center">
-                <p className="text-2xl font-bold text-emerald-400">
-                  +10
+                    <div className="mb-7 rounded-2xl border border-emerald-400/15 bg-gradient-to-br from-emerald-400/10 to-transparent p-5 sm:p-7">
+                      <p className="mb-4 text-[11px] font-bold uppercase tracking-[0.25em] text-emerald-300">
+                        Today&apos;s Question
+                      </p>
+
+                      <h2 className="font-[family-name:var(--font-manjari)] text-xl font-bold leading-relaxed sm:text-2xl">
+                        {quiz.question}
+                      </h2>
+                    </div>
+
+                    {quizStatus?.status === "PUBLISHED" &&
+                      !quizStatus.has_submitted && (
+                        <div
+                          className={`mb-7 rounded-2xl border p-6 text-center transition ${
+                            timeExpired
+                              ? "border-red-400/30 bg-red-400/10"
+                              : remainingSeconds !== null &&
+                                  remainingSeconds <= 10
+                                ? "border-amber-400/30 bg-amber-400/10"
+                                : "border-emerald-400/20 bg-emerald-400/10"
+                          }`}
+                        >
+                          <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-white/50">
+                            Time Remaining
+                          </p>
+
+                          <p
+                            className={`mt-3 font-mono text-5xl font-extrabold tabular-nums sm:text-6xl ${
+                              timeExpired
+                                ? "text-red-400"
+                                : remainingSeconds !== null &&
+                                    remainingSeconds <= 10
+                                  ? "text-amber-300"
+                                  : "text-emerald-300"
+                            }`}
+                          >
+                            {remainingSeconds === null
+                              ? "--:--"
+                              : formatTime(remainingSeconds)}
+                          </p>
+
+                          <div className="mx-auto mt-4 h-1.5 max-w-xs overflow-hidden rounded-full bg-black/30">
+                            <div
+                              className={`h-full rounded-full transition-all duration-1000 ${
+                                timeExpired
+                                  ? "bg-red-400"
+                                  : remainingSeconds !== null &&
+                                      remainingSeconds <= 10
+                                    ? "bg-amber-300"
+                                    : "bg-emerald-400"
+                              }`}
+                              style={{
+                                width: `${
+                                  remainingSeconds === null
+                                    ? 0
+                                    : (remainingSeconds / 30) * 100
+                                }%`,
+                              }}
+                            />
+                          </div>
+
+                          <p className="mt-4 text-xs text-white/50">
+                            You have 30 seconds to submit your answer.
+                          </p>
+                        </div>
+                      )}
+
+                    {quizStatus?.has_submitted &&
+                    quizStatus.status !== "CLOSED" ? (
+                      <div className="rounded-2xl border border-emerald-400/20 bg-emerald-400/10 p-6 text-center">
+                        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-400/15 text-3xl text-emerald-300">
+                          ✓
+                        </div>
+
+                        <h3 className="font-[family-name:var(--font-anek-malayalam)] text-xl font-bold text-emerald-300">
+                          Answer Submitted!
+                        </h3>
+
+                        <p className="mt-3 text-sm leading-relaxed text-white/60">
+                          Your answer has been recorded successfully.
+                          The leaderboard and correct answer will be
+                          available after the quiz is closed.
+                        </p>
+                      </div>
+                    ) : quizStatus?.status === "CLOSED" ? (
+                      <div className="space-y-7">
+                        <div className="rounded-2xl border border-emerald-400/20 bg-emerald-400/10 p-6 text-center">
+                          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-400/15 text-3xl">
+                            🏁
+                          </div>
+
+                          <h3 className="font-[family-name:var(--font-anek-malayalam)] text-2xl font-bold text-emerald-300">
+                            Quiz Closed
+                          </h3>
+
+                          <p className="mt-2 text-sm text-white/50">
+                            Today&apos;s quiz results are now available.
+                          </p>
+                        </div>
+
+                        <div className="rounded-2xl border border-white/10 bg-black/20 p-5 sm:p-6">
+                          <h3 className="font-[family-name:var(--font-anek-malayalam)] text-xl font-bold">
+                            Your Result
+                          </h3>
+
+                          {quizStatus.has_submitted ? (
+                            <>
+                              <div className="mt-5 rounded-xl bg-white/[0.04] p-4">
+                                <p className="text-xs font-bold uppercase tracking-wider text-white/40">
+                                  Your Answer
+                                </p>
+
+                                <p className="mt-2 font-[family-name:var(--font-manjari)] text-lg font-bold">
+                                  {quiz.options[
+                                    quizStatus.selected_option ?? -1
+                                  ] ?? "Not available"}
+                                </p>
+                              </div>
+
+                              <p
+                                className={`mt-5 text-lg font-bold ${
+                                  quizStatus.is_correct
+                                    ? "text-emerald-300"
+                                    : "text-red-300"
+                                }`}
+                              >
+                                {quizStatus.is_correct
+                                  ? "Correct Answer!"
+                                  : "Incorrect Answer"}
+                              </p>
+
+                              <p className="mt-2 text-3xl font-extrabold text-emerald-300">
+                                {quizStatus.points ?? 0}
+                                <span className="ml-1 text-sm font-semibold text-white/40">
+                                  / 10 points
+                                </span>
+                              </p>
+                            </>
+                          ) : (
+                            <p className="mt-4 rounded-xl bg-white/[0.04] p-4 text-sm leading-relaxed text-white/60">
+                              You did not submit an answer for today&apos;s
+                              quiz.
+                            </p>
+                          )}
+
+                          {correctOption !== null && (
+                            <div className="mt-6 border-t border-white/10 pt-5">
+                              <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">
+                                Correct Answer
+                              </p>
+
+                              <p className="mt-3 font-[family-name:var(--font-manjari)] text-lg font-bold text-white">
+                                {quiz.options[correctOption] ??
+                                  "Answer unavailable"}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Leaderboard is rendered only when status is CLOSED */}
+                        <div className="rounded-2xl border border-emerald-400/20 bg-gradient-to-br from-emerald-400/10 to-transparent p-5 sm:p-6">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-300">
+                                Final Standings
+                              </p>
+
+                              <h3 className="mt-1 font-[family-name:var(--font-anek-malayalam)] text-2xl font-bold">
+                                Daily Leaderboard
+                              </h3>
+                            </div>
+
+                            <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                              Final Results
+                            </span>
+                          </div>
+
+                          {leaderboard.length === 0 ? (
+                            <p className="mt-6 rounded-xl bg-black/20 p-5 text-center text-sm text-white/50">
+                              No submissions were recorded for today&apos;s
+                              quiz.
+                            </p>
+                          ) : (
+                            <div className="mt-6 space-y-3">
+                              {leaderboard.map((entry, index) => (
+                                <div
+                                  key={entry.tag_number}
+                                  className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-4 ${
+                                    index === 0
+                                      ? "border-amber-300/20 bg-amber-300/10"
+                                      : "border-white/5 bg-black/20"
+                                  }`}
+                                >
+                                  <div className="flex min-w-0 items-center gap-3">
+                                    <span
+                                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold ${
+                                        index === 0
+                                          ? "bg-amber-300 text-slate-950"
+                                          : index === 1
+                                            ? "bg-slate-300/20 text-slate-200"
+                                            : index === 2
+                                              ? "bg-orange-400/15 text-orange-300"
+                                              : "bg-white/10 text-white/60"
+                                      }`}
+                                    >
+                                      {index + 1}
+                                    </span>
+
+                                    <div className="min-w-0">
+                                      <p className="truncate font-bold text-white">
+                                        {entry.full_name}
+                                      </p>
+                                      <p className="mt-1 text-xs text-white/40">
+                                        {entry.tag_number}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <p className="shrink-0 text-lg font-extrabold text-emerald-300">
+                                    {entry.points}
+                                    <span className="ml-1 text-[10px] font-semibold text-white/40">
+                                      PTS
+                                    </span>
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ) : timeExpired ? (
+                      <div className="rounded-2xl border border-red-400/20 bg-red-400/10 p-6 text-center">
+                        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-red-400/10 text-3xl">
+                          ⏱
+                        </div>
+
+                        <h3 className="font-[family-name:var(--font-anek-malayalam)] text-2xl font-bold text-red-300">
+                          Time Expired
+                        </h3>
+
+                        <p className="mt-2 text-xs font-bold uppercase tracking-[0.2em] text-red-300/70">
+                          Quiz Locked
+                        </p>
+
+                        <p className="mt-4 text-sm leading-relaxed text-white/60">
+                          Your 30-second time limit has ended. No answer
+                          was submitted and no points were awarded.
+                        </p>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="mb-5 flex items-center justify-between gap-3">
+                          <h3 className="font-[family-name:var(--font-anek-malayalam)] text-xl font-bold">
+                            Choose Your Answer
+                          </h3>
+
+                          <span className="text-xs text-white/40">
+                            {quiz.options.length} options
+                          </span>
+                        </div>
+
+                        <div className="space-y-3">
+                          {quiz.options.map((option, index) => (
+                            <button
+                              key={index}
+                              type="button"
+                              disabled={
+                                remainingSeconds === null ||
+                                remainingSeconds <= 0 ||
+                                submitting
+                              }
+                              onClick={() => setSelectedOption(index)}
+                              aria-pressed={selectedOption === index}
+                              className={`group flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition duration-200 sm:p-5 ${
+                                selectedOption === index
+                                  ? "border-emerald-400/60 bg-emerald-400/10 shadow-lg shadow-emerald-500/5"
+                                  : "border-white/10 bg-black/20 hover:border-emerald-400/30 hover:bg-white/[0.04]"
+                              } disabled:cursor-not-allowed disabled:opacity-40`}
+                            >
+                              <span
+                                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold transition ${
+                                  selectedOption === index
+                                    ? "bg-emerald-400 text-slate-950"
+                                    : "bg-white/10 text-white/60 group-hover:bg-emerald-400/10 group-hover:text-emerald-300"
+                                }`}
+                              >
+                                {String.fromCharCode(65 + index)}
+                              </span>
+
+                              <span className="min-w-0 flex-1 font-[family-name:var(--font-manjari)] text-base font-semibold leading-relaxed sm:text-lg">
+                                {option}
+                              </span>
+
+                              <span
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                                  selectedOption === index
+                                    ? "border-emerald-400 bg-emerald-400"
+                                    : "border-white/20"
+                                }`}
+                              >
+                                {selectedOption === index && (
+                                  <span className="h-2 w-2 rounded-full bg-slate-950" />
+                                )}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+
+                        {message && (
+                          <div className="mt-5">
+                            <MessageBox />
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => void handleSubmit()}
+                          disabled={
+                            selectedOption === null ||
+                            submitting ||
+                            remainingSeconds === null ||
+                            remainingSeconds <= 0
+                          }
+                          className={`${primaryButtonClass} mt-7`}
+                        >
+                          {submitting
+                            ? "Submitting Answer..."
+                            : "Submit Answer"}
+                        </button>
+
+                        <p className="mt-4 text-center text-xs leading-relaxed text-white/40">
+                          You can submit only once. Your answer cannot be
+                          changed after submission.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            <section className="grid grid-cols-2 gap-3 sm:gap-4">
+              <div className={`${cardClass} p-5 text-center`}>
+                <p className="text-2xl font-extrabold text-emerald-300 sm:text-3xl">
+                  1–10
                 </p>
-
-                <p className="mt-1 text-xs text-white/50">
-                  Correct Answer
+                <p className="mt-2 text-xs leading-relaxed text-white/50">
+                  Speed-based Correct Answer
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 text-center">
-                <p className="text-2xl font-bold">0</p>
-
-                <p className="mt-1 text-xs text-white/50">
-                  Wrong Answer
+              <div className={`${cardClass} p-5 text-center`}>
+                <p className="text-2xl font-extrabold text-white sm:text-3xl">
+                  0
+                </p>
+                <p className="mt-2 text-xs leading-relaxed text-white/50">
+                  Wrong Answer / Timeout
                 </p>
               </div>
-            </div>
+            </section>
           </div>
         )}
 
-        <p className="mt-10 text-center text-xs text-white/30">
-          WAQOOLU | SAFA ARTS FEST 2K27
-        </p>
+        <footer className="mt-12 pb-4 text-center">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.25em] text-white/25">
+            WAQOOLU | SAFA ARTS FEST 2K27
+          </p>
+        </footer>
       </div>
     </main>
   );

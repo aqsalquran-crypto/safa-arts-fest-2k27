@@ -16,8 +16,6 @@ type QuizStatus = {
   is_correct?: boolean;
   points?: number;
   correct_option?: number;
-
-  // Server-controlled timer information
   started_at?: string;
   expires_at?: string;
   remaining_seconds?: number;
@@ -37,9 +35,9 @@ type ActionResult<T> = {
 };
 
 type RpcResult = {
-  success: boolean;
+  success?: boolean;
   message?: string;
-  points?: number;
+  points?: number | string;
 };
 
 type SubmitResult = {
@@ -47,25 +45,74 @@ type SubmitResult = {
 };
 
 type ActivationResult = {
-  success: boolean;
+  success?: boolean;
   message?: string;
 };
 
+/* -------------------------------------------------------------------------- */
+/* Validation                                                                 */
+/* -------------------------------------------------------------------------- */
+
 const PIN_REGEX = /^\d{6}$/;
+
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const isValidPin = (pin: string): boolean => {
-  return PIN_REGEX.test(pin);
-};
-
-const isValidQuizId = (quizId: string): boolean => {
-  return UUID_REGEX.test(quizId);
-};
-
-const normalizeTagNumber = (tagNumber: string): string => {
+function normalizeTagNumber(tagNumber: string): string {
   return tagNumber.trim();
-};
+}
+
+function isValidPin(pin: string): boolean {
+  return PIN_REGEX.test(pin);
+}
+
+function isValidQuizId(quizId: string): boolean {
+  return UUID_REGEX.test(quizId);
+}
+
+function isValidOption(selectedOption: number): boolean {
+  return (
+    Number.isInteger(selectedOption) &&
+    selectedOption >= 0
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Error Logging                                                              */
+/* -------------------------------------------------------------------------- */
+
+function logRpcError(
+  action: string,
+  error: {
+    message: string;
+    code?: string;
+    details?: string;
+    hint?: string;
+  }
+): void {
+  console.error(`[${action}] RPC error`, {
+    message: error.message,
+    code: error.code ?? null,
+    details: error.details ?? null,
+    hint: error.hint ?? null,
+  });
+}
+
+function logUnexpectedError(
+  action: string,
+  error: unknown
+): void {
+  if (error instanceof Error) {
+    console.error(`[${action}] Unexpected error`, {
+      name: error.name,
+      message: error.message,
+      stack: error.stack,
+    });
+    return;
+  }
+
+  console.error(`[${action}] Unexpected non-Error value`, error);
+}
 
 /* -------------------------------------------------------------------------- */
 /* Activate Student PIN                                                       */
@@ -100,7 +147,7 @@ export async function activateDailyQuizPin(
     );
 
     if (error) {
-      console.error("PIN activation error:", error);
+      logRpcError("PIN_ACTIVATION", error);
 
       return {
         success: false,
@@ -110,7 +157,7 @@ export async function activateDailyQuizPin(
 
     const result = data as ActivationResult | null;
 
-    if (!result?.success) {
+    if (!result || result.success !== true) {
       return {
         success: false,
         message: result?.message || "PIN activation failed.",
@@ -125,7 +172,7 @@ export async function activateDailyQuizPin(
       data: null,
     };
   } catch (error) {
-    console.error("Unexpected PIN activation error:", error);
+    logUnexpectedError("PIN_ACTIVATION", error);
 
     return {
       success: false,
@@ -165,7 +212,7 @@ export async function checkDailyQuizStatus(
     );
 
     if (error) {
-      console.error("Quiz status error:", error);
+      logRpcError("QUIZ_STATUS", error);
 
       return {
         success: false,
@@ -175,7 +222,7 @@ export async function checkDailyQuizStatus(
 
     const result = data as QuizStatus | null;
 
-    if (!result?.success) {
+    if (!result || result.success !== true) {
       return {
         success: false,
         message:
@@ -183,7 +230,6 @@ export async function checkDailyQuizStatus(
       };
     }
 
-    // Validate the server-provided timer response.
     if (
       result.status === "PUBLISHED" &&
       !result.has_submitted
@@ -193,7 +239,7 @@ export async function checkDailyQuizStatus(
         !Number.isFinite(result.remaining_seconds)
       ) {
         console.error(
-          "Quiz status did not return a valid remaining_seconds value."
+          "[QUIZ_STATUS] Invalid remaining_seconds returned by RPC."
         );
 
         return {
@@ -217,7 +263,7 @@ export async function checkDailyQuizStatus(
       data: result,
     };
   } catch (error) {
-    console.error("Unexpected quiz status error:", error);
+    logUnexpectedError("QUIZ_STATUS", error);
 
     return {
       success: false,
@@ -242,8 +288,7 @@ export async function submitDailyQuizAnswer(
     !tag ||
     !isValidPin(pin) ||
     !isValidQuizId(quizId) ||
-    !Number.isInteger(selectedOption) ||
-    selectedOption < 0
+    !isValidOption(selectedOption)
   ) {
     return {
       success: false,
@@ -253,6 +298,11 @@ export async function submitDailyQuizAnswer(
 
   try {
     const supabase = await createClient();
+
+    console.log("[QUIZ_SUBMISSION] Request received", {
+      quizId,
+      selectedOption,
+    });
 
     const { data, error } = await supabase.rpc(
       "submit_daily_quiz",
@@ -265,33 +315,55 @@ export async function submitDailyQuizAnswer(
     );
 
     if (error) {
-      console.error("Quiz submission error:", error);
+      logRpcError("QUIZ_SUBMISSION", error);
 
       return {
         success: false,
-        message: "Unable to submit your answer.",
+        message: "Unable to submit your answer. Please try again.",
       };
     }
 
     const result = data as RpcResult | null;
 
-    if (!result?.success) {
+    if (!result || result.success !== true) {
+      console.error("[QUIZ_SUBMISSION] RPC returned unsuccessful result", {
+        message: result?.message ?? null,
+      });
+
       return {
         success: false,
         message: result?.message || "Submission failed.",
       };
     }
 
+    const points = Number(result.points);
+
+    if (!Number.isFinite(points) || points < 0) {
+      console.error("[QUIZ_SUBMISSION] Invalid points returned by RPC", {
+        points: result.points ?? null,
+      });
+
+      return {
+        success: false,
+        message: "The server returned an invalid score. Please contact the administrator.",
+      };
+    }
+
+    console.log("[QUIZ_SUBMISSION] Successful response", {
+      quizId,
+      points,
+    });
+
     return {
       success: true,
       message:
         result.message || "Answer submitted successfully.",
       data: {
-        points: Number(result.points ?? 0),
+        points,
       },
     };
   } catch (error) {
-    console.error("Unexpected quiz submission error:", error);
+    logUnexpectedError("QUIZ_SUBMISSION", error);
 
     return {
       success: false,
@@ -325,11 +397,22 @@ export async function getDailyQuizLeaderboard(
     );
 
     if (error) {
-      console.error("Quiz leaderboard error:", error);
+      logRpcError("QUIZ_LEADERBOARD", error);
 
       return {
         success: false,
         message: "Unable to load leaderboard.",
+      };
+    }
+
+    if (data !== null && !Array.isArray(data)) {
+      console.error(
+        "[QUIZ_LEADERBOARD] RPC returned an invalid response."
+      );
+
+      return {
+        success: false,
+        message: "Invalid leaderboard response.",
       };
     }
 
@@ -338,7 +421,7 @@ export async function getDailyQuizLeaderboard(
       data: (data ?? []) as LeaderboardEntry[],
     };
   } catch (error) {
-    console.error("Unexpected leaderboard error:", error);
+    logUnexpectedError("QUIZ_LEADERBOARD", error);
 
     return {
       success: false,
@@ -372,7 +455,7 @@ export async function getClosedCorrectOption(
     );
 
     if (error) {
-      console.error("Correct answer error:", error);
+      logRpcError("QUIZ_CORRECT_OPTION", error);
 
       return {
         success: false,
@@ -380,12 +463,35 @@ export async function getClosedCorrectOption(
       };
     }
 
+    if (data === null) {
+      return {
+        success: true,
+        data: null,
+      };
+    }
+
+    const correctOption = Number(data);
+
+    if (
+      !Number.isInteger(correctOption) ||
+      correctOption < 0
+    ) {
+      console.error(
+        "[QUIZ_CORRECT_OPTION] Invalid correct option returned by RPC."
+      );
+
+      return {
+        success: false,
+        message: "Invalid correct answer response.",
+      };
+    }
+
     return {
       success: true,
-      data: data === null ? null : Number(data),
+      data: correctOption,
     };
   } catch (error) {
-    console.error("Unexpected correct answer error:", error);
+    logUnexpectedError("QUIZ_CORRECT_OPTION", error);
 
     return {
       success: false,
