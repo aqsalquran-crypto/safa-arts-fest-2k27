@@ -95,20 +95,32 @@ async function CompetitionsData() {
     eligible_categories: linksMap.get(item.id) ?? [],
   }));
 
+  return <CompetitionsPublicClient competitions={competitions} />;
+}
+
+function CompetitionsLoading() {
   return (
-    <CompetitionsPublicClient competitions={competitions} />
+    <div
+      className="flex min-h-screen items-center justify-center px-5"
+      style={{
+        backgroundColor: "var(--background)",
+        color: "var(--muted)",
+      }}
+    >
+      <div className="flex items-center gap-3">
+        <span
+          className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent"
+          aria-hidden="true"
+        />
+        <p className="text-sm font-medium">Loading competitions...</p>
+      </div>
+    </div>
   );
 }
 
 export default function CompetitionsPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#0b0b0b] text-white">
-          Loading competitions...
-        </div>
-      }
-    >
+    <Suspense fallback={<CompetitionsLoading />}>
       <CompetitionsData />
     </Suspense>
   );

@@ -3,18 +3,24 @@
 
 import { useEffect, useState } from "react";
 
+const targetDate = new Date("2027-01-02T18:00:00+05:30").getTime();
+
+type TimeLeft = {
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+};
+
+const initialTime: TimeLeft = {
+  days: 0,
+  hours: 0,
+  minutes: 0,
+  seconds: 0,
+};
+
 export default function Countdown() {
-  const targetDate = new Date(
-    "2027-01-02T18:00:00+05:30"
-  ).getTime();
-
-  const [timeLeft, setTimeLeft] = useState({
-    days: 0,
-    hours: 0,
-    minutes: 0,
-    seconds: 0,
-  });
-
+  const [timeLeft, setTimeLeft] = useState<TimeLeft>(initialTime);
   const [isStarted, setIsStarted] = useState(false);
 
   useEffect(() => {
@@ -22,12 +28,7 @@ export default function Countdown() {
       const difference = targetDate - Date.now();
 
       if (difference <= 0) {
-        setTimeLeft({
-          days: 0,
-          hours: 0,
-          minutes: 0,
-          seconds: 0,
-        });
+        setTimeLeft(initialTime);
         setIsStarted(true);
         return;
       }
@@ -42,14 +43,13 @@ export default function Countdown() {
 
     updateCountdown();
 
-    const timer = setInterval(updateCountdown, 1000);
-
-    return () => clearInterval(timer);
-  }, [targetDate]);
+    const timer = window.setInterval(updateCountdown, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   if (isStarted) {
     return (
-      <h2 className="mt-8 text-3xl font-bold text-green-400">
+      <h2 className="countdown-started">
         THE CELEBRATION BEGINS!
       </h2>
     );
@@ -63,18 +63,13 @@ export default function Countdown() {
   ];
 
   return (
-    <div className="mt-10 grid grid-cols-2 gap-4 sm:grid-cols-4">
+    <div className="countdown-grid">
       {items.map((item) => (
-        <div
-          key={item.label}
-          className="rounded-xl border border-white/15 bg-white/5 px-6 py-5"
-        >
-          <p className="text-3xl font-bold text-green-400 md:text-4xl">
+        <div className="countdown-unit" key={item.label}>
+          <span className="countdown-value" key={item.value}>
             {String(item.value).padStart(2, "0")}
-          </p>
-          <p className="mt-2 text-xs tracking-widest text-gray-400">
-            {item.label}
-          </p>
+          </span>
+          <span className="countdown-label">{item.label}</span>
         </div>
       ))}
     </div>

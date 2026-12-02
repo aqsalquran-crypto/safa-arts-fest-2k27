@@ -17,9 +17,18 @@ const modules = [
   },
   {
     title: "Competition Registration",
-    description: "Register participants for individual and group competitions.",
+    description:
+      "Register participants for individual and group competitions.",
     href: "/admin/dashboard/registrations",
     icon: "📝",
+    highlight: true,
+  },
+  {
+    title: "Daily Quiz Management",
+    description:
+      "Create daily questions, publish quizzes, close them manually and view answers and leaderboards.",
+    href: "/admin/dashboard/daily-quiz",
+    icon: "🧠",
     highlight: true,
   },
   {
@@ -36,7 +45,8 @@ const modules = [
   },
   {
     title: "Scoreboard Management",
-    description: "Manually enter and manage FASAHA and BALAGHA points across all four categories.",
+    description:
+      "Manually enter and manage FASAHA and BALAGHA points across all four categories.",
     href: "/admin/dashboard/scoreboard",
     icon: "🎯",
     highlight: true,

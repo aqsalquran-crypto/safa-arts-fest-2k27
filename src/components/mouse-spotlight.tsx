@@ -11,6 +11,8 @@ export default function MouseSpotlight({
   const [position, setPosition] = useState({ x: -1000, y: -1000 });
 
   function handleMouseMove(e: MouseEvent<HTMLDivElement>) {
+    if (window.matchMedia("(hover: none)").matches) return;
+
     setPosition({
       x: e.clientX,
       y: e.clientY,
@@ -18,20 +20,19 @@ export default function MouseSpotlight({
   }
 
   return (
-    <div onMouseMove={handleMouseMove}>
+    <div onMouseMove={handleMouseMove} className="relative">
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-20"
+        className="pointer-events-none fixed inset-0 z-20 hidden md:block"
         style={{
           background: `radial-gradient(
-            300px circle at ${position.x}px ${position.y}px,
-            rgba(22, 131, 67, 0.13),
-            rgba(36, 99, 199, 0.08) 40%,
-            transparent 75%
+            320px circle at ${position.x}px ${position.y}px,
+            var(--spotlight-green),
+            var(--spotlight-blue) 42%,
+            transparent 76%
           )`,
         }}
       />
-
       {children}
     </div>
   );
