@@ -19,8 +19,18 @@ type ResultEntry = {
 
 type ResultSet = {
   id: string;
-  competition: { name: string } | null;
+  competition: {
+    name: string;
+    competition_category: string | null;
+    competition_section: string | null;
+  } | null;
   result_entries: ResultEntry[];
+};
+
+type ResultsSearchParams = {
+  q?: string;
+  category?: string;
+  section?: string;
 };
 
 const positionStyles: Record<
@@ -255,8 +265,17 @@ function ResultCard({
   );
 }
 
-async function ResultsData() {
+async function ResultsData({
+  searchParams,
+}: {
+  searchParams: Promise<ResultsSearchParams>;
+}) {
   await connection();
+
+  const filters = await searchParams;
+  const searchTerm = (filters.q ?? "").trim().toLowerCase();
+  const selectedCategory = (filters.category ?? "").toUpperCase();
+  const selectedSection = (filters.section ?? "").toUpperCase();
 
   const supabase = await createClient();
 
@@ -269,7 +288,9 @@ async function ResultsData() {
       .select(`
         id,
         competition:competitions (
-          name
+          name,
+          competition_category,
+          competition_section
         ),
         result_entries (
           id,
@@ -302,10 +323,12 @@ async function ResultsData() {
     ])
   );
 
-  const competitions = resultSets
+  const allCompetitions = resultSets
     .map((item) => ({
       id: item.id,
       name: item.competition?.name ?? "Competition",
+      category: item.competition?.competition_category ?? "",
+      section: item.competition?.competition_section ?? "",
 
       entries: (item.result_entries ?? [])
         .filter(
@@ -340,6 +363,21 @@ async function ResultsData() {
         }),
     }))
     .filter((item) => item.entries.length > 0);
+
+  const competitions = allCompetitions.filter((competition) => {
+    const matchesSearch =
+      !searchTerm || competition.name.toLowerCase().includes(searchTerm);
+    const matchesCategory =
+      !selectedCategory || competition.category.toUpperCase() === selectedCategory;
+    const matchesSection =
+      !selectedSection || competition.section.toUpperCase() === selectedSection;
+
+    return matchesSearch && matchesCategory && matchesSection;
+  });
+
+  const hasActiveFilters = Boolean(
+    searchTerm || selectedCategory || selectedSection
+  );
 
   const totalWinners = competitions.reduce(
     (sum, competition) => sum + competition.entries.length,
@@ -502,6 +540,70 @@ async function ResultsData() {
 
       {/* RESULTS */}
       <div className="mx-auto max-w-6xl px-5 py-14 sm:px-10 sm:py-20">
+        <div className="mb-7 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
+          <form action="/results" method="GET" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.5fr_1fr_1fr_auto_auto] lg:items-end">
+            <label className="block">
+              <span className="mb-2 block text-[9px] font-black tracking-[0.16em] text-[var(--color-muted)]">
+                SEARCH COMPETITION
+              </span>
+              <input
+                type="search"
+                name="q"
+                defaultValue={filters.q ?? ""}
+                placeholder="Enter competition name"
+                className="h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm text-[var(--color-foreground)] outline-none transition focus:border-[var(--color-primary)]"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-2 block text-[9px] font-black tracking-[0.16em] text-[var(--color-muted)]">
+                CATEGORY
+              </span>
+              <select
+                name="category"
+                defaultValue={selectedCategory}
+                className="h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm text-[var(--color-foreground)] outline-none focus:border-[var(--color-primary)]"
+              >
+                <option value="">All Categories</option>
+                <option value="BIDAYA">BIDAYA</option>
+                <option value="THANAVIYYA">THANAVIYYA</option>
+                <option value="ALIYA">ALIYA</option>
+                <option value="KULLIYYA">KULLIYYA</option>
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="mb-2 block text-[9px] font-black tracking-[0.16em] text-[var(--color-muted)]">
+                SECTION
+              </span>
+              <select
+                name="section"
+                defaultValue={selectedSection}
+                className="h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm text-[var(--color-foreground)] outline-none focus:border-[var(--color-primary)]"
+              >
+                <option value="">All Sections</option>
+                <option value="STAGE">STAGE</option>
+                <option value="OFF_STAGE">OFF STAGE</option>
+                <option value="SPORTS">SPORTS</option>
+              </select>
+            </label>
+
+            <button
+              type="submit"
+              className="h-11 rounded-xl bg-[var(--color-primary)] px-5 text-[10px] font-black tracking-widest text-white transition hover:opacity-90"
+            >
+              APPLY FILTERS
+            </button>
+
+            <a
+              href="/results"
+              className="inline-flex h-11 items-center justify-center rounded-xl border border-[var(--color-border)] px-5 text-[10px] font-black tracking-widest text-[var(--color-muted)] transition hover:bg-[var(--color-hover)]"
+            >
+              CLEAR
+            </a>
+          </form>
+        </div>
+
         <div className="mb-9 flex flex-wrap items-end justify-between gap-4">
           <div>
             <div className="flex items-center gap-3">
@@ -542,7 +644,7 @@ async function ResultsData() {
               Please try again later.
             </p>
           </div>
-        ) : competitions.length === 0 ? (
+        ) : allCompetitions.length === 0 ? (
           <div className="relative overflow-hidden rounded-3xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface)] px-6 py-16 text-center sm:py-20">
             <div className="pointer-events-none absolute left-1/2 top-0 h-40 w-64 -translate-x-1/2 rounded-full bg-[var(--color-primary)]/10 blur-[70px]" />
 
@@ -566,6 +668,19 @@ async function ResultsData() {
                 AWAITING PUBLICATION
               </span>
             </div>
+          </div>
+        ) : competitions.length === 0 && hasActiveFilters ? (
+          <div className="rounded-3xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface)] px-6 py-14 text-center">
+            <h2 className="text-xl font-black">No matching results found.</h2>
+            <p className="mt-2 text-sm text-[var(--color-muted)]">
+              Try changing your search or selected filters.
+            </p>
+            <a
+              href="/results"
+              className="mt-5 inline-flex rounded-xl border border-[var(--color-border)] px-5 py-3 text-[10px] font-black tracking-widest text-[var(--color-primary)] transition hover:bg-[var(--color-hover)]"
+            >
+              CLEAR FILTERS
+            </a>
           </div>
         ) : (
           <div className="space-y-7">
@@ -606,7 +721,11 @@ async function ResultsData() {
   );
 }
 
-export default function ResultsPage() {
+export default function ResultsPage({
+  searchParams,
+}: {
+  searchParams: Promise<ResultsSearchParams>;
+}) {
   return (
     <Suspense
       fallback={
@@ -620,7 +739,7 @@ export default function ResultsPage() {
         </main>
       }
     >
-      <ResultsData />
+      <ResultsData searchParams={searchParams} />
     </Suspense>
   );
 }

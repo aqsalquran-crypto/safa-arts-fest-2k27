@@ -14,6 +14,8 @@ type ActivationCodeResult = ActionResult & {
   tagNumber?: string;
 };
 
+type QuizStream = "CONTINUING" | "FRESH";
+
 type SaveQuizInput = {
   id?: string;
   quiz_date: string;
@@ -21,6 +23,7 @@ type SaveQuizInput = {
   options: string[];
   correct_option: number;
   status: "DRAFT" | "PUBLISHED";
+  stream: QuizStream;
 };
 
 const UUID_REGEX =
@@ -69,7 +72,8 @@ function refreshQuizPages() {
 }
 
 /**
- * Creates or publishes a daily quiz.
+ * Creates or publishes a daily quiz in the selected stream.
+ * Existing quiz stream cannot be changed while editing.
  */
 export async function saveDailyQuiz(
   input: SaveQuizInput
@@ -100,6 +104,14 @@ export async function saveDailyQuiz(
 
     const correctOption = Number(input.correct_option);
     const status = input.status;
+    const stream = input.stream;
+
+    if (stream !== "CONTINUING" && stream !== "FRESH") {
+      return {
+        success: false,
+        message: "Please select a valid quiz stream.",
+      };
+    }
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(quizDate)) {
       return {
@@ -177,11 +189,12 @@ export async function saveDailyQuiz(
       };
     }
 
+    // EDIT EXISTING QUIZ
     if (input.id) {
       const { data: existingQuiz, error: existingError } =
         await supabase
           .from("daily_quizzes")
-          .select("id, status")
+          .select("id, status, stream")
           .eq("id", input.id)
           .maybeSingle();
 
@@ -196,6 +209,14 @@ export async function saveDailyQuiz(
         return {
           success: false,
           message: "A closed quiz cannot be edited.",
+        };
+      }
+
+      // Never allow an existing quiz to move to another stream.
+      if (existingQuiz.stream !== stream) {
+        return {
+          success: false,
+          message: "The quiz stream cannot be changed.",
         };
       }
 
@@ -247,13 +268,14 @@ export async function saveDailyQuiz(
       };
     }
 
-    // Create the quiz as a draft first.
+    // CREATE NEW QUIZ AS DRAFT
     const { data: newQuiz, error: insertError } = await supabase
       .from("daily_quizzes")
       .insert({
         quiz_date: quizDate,
         question,
         options,
+        stream,
         status: "DRAFT",
       })
       .select("id")
@@ -266,12 +288,12 @@ export async function saveDailyQuiz(
         success: false,
         message:
           insertError?.code === "23505"
-            ? "A quiz already exists for this date."
+            ? "A quiz already exists for this date and stream."
             : "Could not create the quiz.",
       };
     }
 
-    // Save the correct answer privately.
+    // Save correct answer privately before publishing.
     const { error: answerError } = await supabase
       .from("daily_quiz_answers")
       .insert({
@@ -289,11 +311,12 @@ export async function saveDailyQuiz(
 
       return {
         success: false,
-        message: "Could not save the correct answer. The quiz was not created.",
+        message:
+          "Could not save the correct answer. The quiz was not created.",
       };
     }
 
-    // Publish only after the correct answer has been saved.
+    // Publish only after the answer key has been saved.
     if (status === "PUBLISHED") {
       const { error: publishError } = await supabase
         .from("daily_quizzes")
@@ -419,9 +442,6 @@ export async function closeDailyQuiz(
 
 /**
  * Generates a one-time activation code for a participant.
- *
- * The SQL function stores only the hashed activation code.
- * The raw code is returned to the admin once.
  */
 export async function generateDailyQuizActivationCode(
   tagNumber: string

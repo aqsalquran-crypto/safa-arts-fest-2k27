@@ -9,6 +9,8 @@ import {
   saveDailyQuiz,
 } from "./actions";
 
+type QuizStream = "CONTINUING" | "FRESH";
+
 type Quiz = {
   id: string;
   quiz_date: string;
@@ -16,6 +18,7 @@ type Quiz = {
   options: string[];
   status: string;
   correct_option: number;
+  stream: QuizStream;
 };
 
 type Props = {
@@ -47,6 +50,7 @@ export default function DailyQuizClient({ quizzes, error }: Props) {
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", "", "", ""]);
   const [correctOption, setCorrectOption] = useState(0);
+  const [stream, setStream] = useState<QuizStream>("CONTINUING");
 
   // Quiz message state
   const [message, setMessage] = useState("");
@@ -66,6 +70,8 @@ export default function DailyQuizClient({ quizzes, error }: Props) {
     setQuestion("");
     setOptions(["", "", "", ""]);
     setCorrectOption(0);
+    setStream("CONTINUING");
+    setMessage("");
   }
 
   function editQuiz(quiz: Quiz) {
@@ -74,6 +80,7 @@ export default function DailyQuizClient({ quizzes, error }: Props) {
     setQuestion(quiz.question);
     setOptions([...quiz.options]);
     setCorrectOption(quiz.correct_option);
+    setStream(quiz.stream);
     setMessage("");
 
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -116,6 +123,7 @@ export default function DailyQuizClient({ quizzes, error }: Props) {
         options,
         correct_option: correctOption,
         status,
+        stream,
       });
 
       setMessage(result.message);
@@ -376,6 +384,39 @@ export default function DailyQuizClient({ quizzes, error }: Props) {
           </div>
 
           <div className="mt-6 space-y-6">
+            {/* STREAM SELECTOR */}
+            <div>
+              <label
+                htmlFor="quiz-stream"
+                className="mb-2 block text-sm font-medium text-gray-300"
+              >
+                Quiz Stream
+              </label>
+
+              <select
+                id="quiz-stream"
+                value={stream}
+                onChange={(event) =>
+                  setStream(event.target.value as QuizStream)
+                }
+                disabled={!!quizId}
+                className="w-full rounded-lg border border-white/10 bg-[#151515] px-4 py-3 text-white outline-none focus:border-green-500 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                <option value="CONTINUING">
+                  CONTINUING — A, TMF, TMB
+                </option>
+                <option value="FRESH">
+                  FRESH — B, T
+                </option>
+              </select>
+
+              <p className="mt-2 text-xs leading-5 text-gray-500">
+                {quizId
+                  ? "The stream of an existing quiz cannot be changed."
+                  : "Choose which participant group should receive this quiz."}
+              </p>
+            </div>
+
             <div>
               <label
                 htmlFor="quiz-date"
@@ -504,7 +545,7 @@ export default function DailyQuizClient({ quizzes, error }: Props) {
           <h2 className="text-2xl font-bold">Previous Quizzes</h2>
 
           <p className="mt-2 text-sm text-gray-400">
-            Manage published, draft and closed quizzes.
+            Manage published, draft and closed quizzes from both streams.
           </p>
 
           {quizzes.length === 0 ? (
@@ -519,9 +560,21 @@ export default function DailyQuizClient({ quizzes, error }: Props) {
                   className="rounded-xl border border-white/10 bg-white/[0.03] p-5 sm:p-6"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-sm font-semibold text-gray-400">
-                      {quiz.quiz_date}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-gray-400">
+                        {quiz.quiz_date}
+                      </p>
+
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-bold ${
+                          quiz.stream === "FRESH"
+                            ? "bg-purple-500/15 text-purple-300"
+                            : "bg-blue-500/15 text-blue-300"
+                        }`}
+                      >
+                        {quiz.stream}
+                      </span>
+                    </div>
 
                     <span
                       className={`rounded-full px-3 py-1 text-xs font-bold ${

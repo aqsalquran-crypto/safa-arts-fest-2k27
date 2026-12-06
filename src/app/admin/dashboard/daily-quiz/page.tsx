@@ -20,7 +20,7 @@ async function DailyQuizData() {
     redirect("/admin/login");
   }
 
-  // Verify that the logged-in user is an administrator.
+  // Verify administrator access.
   const { data: admin, error: adminError } = await supabase
     .from("admin_profiles")
     .select("id")
@@ -31,15 +31,18 @@ async function DailyQuizData() {
     redirect("/admin/login");
   }
 
-  // Load quiz information and private answer keys.
+  // Load both streams and private answer keys.
   const [
     { data: quizzes, error: quizError },
     { data: answers, error: answerError },
   ] = await Promise.all([
     supabase
       .from("daily_quizzes")
-      .select("id, quiz_date, question, options, status, created_at")
-      .order("quiz_date", { ascending: false }),
+      .select(
+        "id, quiz_date, question, options, status, stream, created_at"
+      )
+      .order("quiz_date", { ascending: false })
+      .order("created_at", { ascending: false }),
 
     supabase
       .from("daily_quiz_answers")
@@ -59,6 +62,10 @@ async function DailyQuizData() {
     question: quiz.question,
     options: Array.isArray(quiz.options) ? quiz.options : [],
     status: quiz.status,
+    stream:
+      quiz.stream === "FRESH"
+        ? ("FRESH" as const)
+        : ("CONTINUING" as const),
     correct_option: answerMap.get(quiz.id) ?? 0,
   }));
 
