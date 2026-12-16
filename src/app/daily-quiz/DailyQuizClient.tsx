@@ -773,7 +773,7 @@ export default function DailyQuizClient({
             className={`${inputClass} tracking-[0.35em]`}
           />
 
-          <MessageBox />
+          {MessageBox()}
 
           <button
             type="submit"
@@ -859,7 +859,7 @@ export default function DailyQuizClient({
             </p>
           )}
 
-          <MessageBox />
+          {MessageBox()}
 
           <button
             type="submit"
@@ -1091,7 +1091,7 @@ export default function DailyQuizClient({
 
         {!activeTag ? (
           <section className={`${cardClass} p-6 sm:p-10`}>
-            {loginMode === "login" ? <LoginForm /> : <ActivationForm />}
+            {loginMode === "login" ? LoginForm() : ActivationForm()}
 
             {loginMode === "login" && (
               <div className="mt-8 border-t border-white/10 pt-6 text-center">
@@ -1488,7 +1488,7 @@ export default function DailyQuizClient({
 
                       {message && (
                         <div className="mt-5">
-                          <MessageBox />
+                          {MessageBox()}
                         </div>
                       )}
 
@@ -1562,17 +1562,17 @@ export default function DailyQuizClient({
               </p>
             </div>
 
-            <LeaderboardCard
-              stream="CONTINUING"
-              title="DARS LEADERBOARD"
-              subtitle="A · TMF · TMB"
-            />
+            {LeaderboardCard({
+  stream: "CONTINUING",
+  title: "DARS LEADERBOARD",
+  subtitle: "A · TMF · TMB",
+})}
 
-            <LeaderboardCard
-              stream="FRESH"
-              title="HIFZ LEADERBOARD"
-              subtitle="B · T"
-            />
+{LeaderboardCard({
+  stream: "FRESH",
+  title: "HIFZ LEADERBOARD",
+  subtitle: "B · T",
+})}
           </section>
         )}
 
