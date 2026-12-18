@@ -59,11 +59,21 @@ type GroupMemberRow = {
   participant_id: string;
 };
 
+type PublicResult = {
+  competition_id: string;
+  participant_id: string;
+  position: number | null;
+  grade: string | null;
+  points: number | null;
+  group_name: string | null;
+};
+
 async function ParticipantsData() {
   await connection();
 
   const supabase = await createClient();
 
+  // Fetch the main participant and competition data.
   const [
     { data: participantRows, error: participantError },
     { data: categoryRows, error: categoryError },
@@ -116,6 +126,7 @@ async function ParticipantsData() {
   const resultSetsData = (resultSetRows ?? []) as ResultSetRow[];
   const groupsData = (groupRows ?? []) as GroupRow[];
 
+  // Lookup maps.
   const categoryMap = new Map(
     categoriesData.map((item) => [item.id, item.name])
   );
@@ -124,6 +135,11 @@ async function ParticipantsData() {
     teamsData.map((item) => [item.id, item.name])
   );
 
+  const groupMap = new Map(
+    groupsData.map((item) => [item.id, item])
+  );
+
+  // Public competitions in their original display order.
   const competitions = competitionsData.map((item) => ({
     id: item.id,
     name: item.name,
@@ -134,25 +150,34 @@ async function ParticipantsData() {
     competitionsData.map((item) => item.id)
   );
 
-  const groupMap = new Map(
-    groupsData.map((item) => [item.id, item])
-  );
-
   // Build each participant's registered competition list.
-  const registeredCompetitionsByParticipant = new Map<string, Set<string>>();
+  const registeredCompetitionsByParticipant = new Map<
+    string,
+    Set<string>
+  >();
 
-  function addRegistration(participantId: string, competitionId: string) {
-    if (!publicCompetitionIds.has(competitionId)) return;
+  function addRegistration(
+    participantId: string,
+    competitionId: string
+  ) {
+    // Only include public competitions.
+    if (!publicCompetitionIds.has(competitionId)) {
+      return;
+    }
 
     const current =
       registeredCompetitionsByParticipant.get(participantId) ??
       new Set<string>();
 
     current.add(competitionId);
-    registeredCompetitionsByParticipant.set(participantId, current);
+
+    registeredCompetitionsByParticipant.set(
+      participantId,
+      current
+    );
   }
 
-  // Individual registrations.
+  // Individual competition registrations.
   for (const registration of registrationsData) {
     addRegistration(
       registration.participant_id,
@@ -160,86 +185,102 @@ async function ParticipantsData() {
     );
   }
 
+  // Fetch published result entries and group members separately.
+  // This prevents one failed query from discarding the other query's data.
   let resultEntries: ResultEntryRow[] = [];
   let groupMembers: GroupMemberRow[] = [];
 
-  let resultsError = Boolean(
-    registrationError || resultSetError || groupError
-  );
+  let entriesError: unknown = null;
+  let membersError: unknown = null;
 
   const resultSetIds = resultSetsData.map((item) => item.id);
   const groupIds = groupsData.map((item) => item.id);
 
-  const [entriesResponse, membersResponse] = await Promise.all([
-    resultSetIds.length > 0
-      ? supabase
-          .from("result_entries")
-          .select(
-            "id, result_set_id, participant_id, group_id, position, grade, points"
-          )
-          .in("result_set_id", resultSetIds)
-      : Promise.resolve({ data: [], error: null }),
+  if (resultSetIds.length > 0) {
+    const { data, error } = await supabase
+      .from("result_entries")
+      .select(
+        "id, result_set_id, participant_id, group_id, position, grade, points"
+      )
+      .in("result_set_id", resultSetIds);
 
-    groupIds.length > 0
-      ? supabase
-          .from("competition_group_members")
-          .select("group_id, participant_id")
-          .in("group_id", groupIds)
-      : Promise.resolve({ data: [], error: null }),
-  ]);
-
-  if (entriesResponse.error || membersResponse.error) {
-    resultsError = true;
-  } else {
-    resultEntries = (entriesResponse.data ?? []) as ResultEntryRow[];
-    groupMembers = (membersResponse.data ?? []) as GroupMemberRow[];
-  }
-
-  // Group membership also identifies group competition registration.
-  const membersByGroup = new Map<string, string[]>();
-
-  for (const member of groupMembers) {
-    const current = membersByGroup.get(member.group_id) ?? [];
-    current.push(member.participant_id);
-    membersByGroup.set(member.group_id, current);
-
-    const group = groupMap.get(member.group_id);
-
-    if (group) {
-      addRegistration(member.participant_id, group.competition_id);
+    if (error) {
+      entriesError = error;
+    } else {
+      resultEntries = (data ?? []) as ResultEntryRow[];
     }
   }
 
-  const participants = participantsData.map((item) => ({
-    id: item.id,
-    full_name: item.full_name ?? "",
-    tag_number: item.tag_number ?? "",
-    category_name: categoryMap.get(item.category_id ?? "") ?? "",
-    team_name: teamMap.get(item.team_id ?? "") ?? "",
-    registered_competition_ids: [
-      ...(registeredCompetitionsByParticipant.get(item.id) ?? new Set()),
-    ],
-  }));
+  if (groupIds.length > 0) {
+    const { data, error } = await supabase
+      .from("competition_group_members")
+      .select("group_id, participant_id")
+      .in("group_id", groupIds);
+
+    if (error) {
+      membersError = error;
+    } else {
+      groupMembers = (data ?? []) as GroupMemberRow[];
+    }
+  }
+
+  // Build group membership lookup.
+  const membersByGroup = new Map<string, string[]>();
+
+  for (const member of groupMembers) {
+    const current =
+      membersByGroup.get(member.group_id) ?? [];
+
+    current.push(member.participant_id);
+
+    membersByGroup.set(member.group_id, current);
+
+    // Group members are registered for their group's competition.
+    const group = groupMap.get(member.group_id);
+
+    if (group) {
+      addRegistration(
+        member.participant_id,
+        group.competition_id
+      );
+    }
+  }
+
+  // Build participant objects with their registered competition IDs.
+  const participants = participantsData.map((item) => {
+    const registeredIds =
+      registeredCompetitionsByParticipant.get(item.id) ??
+      new Set<string>();
+
+    return {
+      id: item.id,
+      full_name: item.full_name ?? "",
+      tag_number: item.tag_number ?? "",
+      category_name:
+        categoryMap.get(item.category_id ?? "") ?? "",
+      team_name:
+        teamMap.get(item.team_id ?? "") ?? "",
+      registered_competition_ids: [...registeredIds],
+    };
+  });
 
   const categories = [
     ...new Set(categoriesData.map((item) => item.name)),
   ];
 
-  const teams = [...new Set(teamsData.map((item) => item.name))];
+  const teams = [
+    ...new Set(teamsData.map((item) => item.name)),
+  ];
 
+  // Map published result sets to their competitions.
   const resultSetCompetitionMap = new Map(
-    resultSetsData.map((item) => [item.id, item.competition_id])
+    resultSetsData.map((item) => [
+      item.id,
+      item.competition_id,
+    ])
   );
 
-  type PublicResult = {
-    competition_id: string;
-    participant_id: string;
-    position: number | null;
-    grade: string | null;
-    points: number | null;
-    group_name: string | null;
-  };
-
+  // Build public results.
   const publicResults: PublicResult[] = [];
 
   for (const entry of resultEntries) {
@@ -247,7 +288,11 @@ async function ParticipantsData() {
       entry.result_set_id
     );
 
-    if (!competitionId || !publicCompetitionIds.has(competitionId)) {
+    // Ignore results belonging to non-public competitions.
+    if (
+      !competitionId ||
+      !publicCompetitionIds.has(competitionId)
+    ) {
       continue;
     }
 
@@ -263,10 +308,12 @@ async function ParticipantsData() {
       });
     }
 
-    // Group result: show it for every member of that group.
+    // Group result: display it for every group member.
     if (entry.group_id) {
       const group = groupMap.get(entry.group_id);
-      const memberIds = membersByGroup.get(entry.group_id) ?? [];
+
+      const memberIds =
+        membersByGroup.get(entry.group_id) ?? [];
 
       for (const participantId of memberIds) {
         publicResults.push({
@@ -281,11 +328,21 @@ async function ParticipantsData() {
     }
   }
 
+  // Main page errors.
   const hasParticipantError = Boolean(
     participantError ||
       categoryError ||
       teamError ||
       competitionError
+  );
+
+  // Errors affecting registration or published results.
+  const hasResultsError = Boolean(
+    registrationError ||
+      resultSetError ||
+      groupError ||
+      entriesError ||
+      membersError
   );
 
   return (
@@ -296,7 +353,7 @@ async function ParticipantsData() {
       competitions={competitions}
       results={publicResults}
       error={hasParticipantError}
-      resultsError={resultsError}
+      resultsError={hasResultsError}
     />
   );
 }
@@ -315,6 +372,7 @@ function ParticipantsLoading() {
           className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-current border-t-transparent"
           style={{ color: "var(--primary)" }}
         />
+
         <p
           className="mt-4 text-sm"
           style={{ color: "var(--muted)" }}
