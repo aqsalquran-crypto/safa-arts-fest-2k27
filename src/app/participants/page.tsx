@@ -118,6 +118,7 @@ async function ParticipantsData() {
       .select("id, competition_id, group_name"),
   ]);
 
+  // Safely normalize database responses.
   const categoriesData = (categoryRows ?? []) as Category[];
   const teamsData = (teamRows ?? []) as Team[];
   const participantsData = (participantRows ?? []) as ParticipantRow[];
@@ -186,7 +187,7 @@ async function ParticipantsData() {
   }
 
   // Fetch published result entries and group members separately.
-  // This prevents one failed query from discarding the other query's data.
+  // One failed query will not discard the other query's data.
   let resultEntries: ResultEntryRow[] = [];
   let groupMembers: GroupMemberRow[] = [];
 
@@ -306,11 +307,18 @@ async function ParticipantsData() {
         points: entry.points,
         group_name: null,
       });
+
+      continue;
     }
 
-    // Group result: display it for every group member.
+    // Group result: display it for every member of that group.
     if (entry.group_id) {
       const group = groupMap.get(entry.group_id);
+
+      // Ensure the group belongs to this competition.
+      if (!group || group.competition_id !== competitionId) {
+        continue;
+      }
 
       const memberIds =
         membersByGroup.get(entry.group_id) ?? [];
@@ -322,7 +330,7 @@ async function ParticipantsData() {
           position: entry.position,
           grade: entry.grade,
           points: entry.points,
-          group_name: group?.group_name ?? "Group",
+          group_name: group.group_name || "Group",
         });
       }
     }
