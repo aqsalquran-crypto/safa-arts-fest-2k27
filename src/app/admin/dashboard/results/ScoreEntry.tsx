@@ -40,22 +40,39 @@ type PodiumEntry = {
   points: string;
 };
 
+type Podium = PodiumEntry[][];
+
+type GradeEntry = {
+  targetId: string;
+  grade: string;
+  points: string;
+};
+
 const competitionSections = [
   { value: "STAGE", label: "STAGE" },
   { value: "OFF_STAGE", label: "OFF STAGE" },
   { value: "SPORTS", label: "SPORTS" },
 ];
 
-const initialPodium: PodiumEntry[] = [
-  { targetId: "", grade: "", points: "10" },
-  { targetId: "", grade: "", points: "8" },
-  { targetId: "", grade: "", points: "6" },
-];
+const placeLabels = ["1st Place", "2nd Place", "3rd Place"];
+const defaultPoints = ["10", "8", "6"];
+
+function createInitialPodium(): Podium {
+  return defaultPoints.map((points) => [
+    { targetId: "", grade: "", points },
+  ]);
+}
+
+function createEmptyEntry(points: string): PodiumEntry {
+  return { targetId: "", grade: "", points };
+}
+
+function createInitialGradeEntries(): GradeEntry[] {
+  return [{ targetId: "", grade: "", points: "" }];
+}
 
 function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
+  if (error instanceof Error) return error.message;
 
   if (typeof error === "object" && error !== null) {
     const item = error as {
@@ -72,9 +89,7 @@ function getErrorMessage(error: unknown): string {
       item.code ? `Code: ${item.code}` : undefined,
     ].filter(Boolean);
 
-    if (parts.length > 0) {
-      return parts.join(" | ");
-    }
+    if (parts.length > 0) return parts.join(" | ");
 
     return JSON.stringify(error);
   }
@@ -88,8 +103,11 @@ export default function ScoreEntry({
   groups,
 }: Props) {
   const [competitionId, setCompetitionId] = useState("");
-  const [podium, setPodium] = useState<PodiumEntry[]>(
-    initialPodium.map((item) => ({ ...item }))
+  const [podium, setPodium] = useState<Podium>(
+    createInitialPodium()
+  );
+  const [gradeEntries, setGradeEntries] = useState<GradeEntry[]>(
+    createInitialGradeEntries()
   );
 
   const [saving, setSaving] = useState(false);
@@ -119,16 +137,81 @@ export default function ScoreEntry({
     [groups, competitionId]
   );
 
+  const availableTargets =
+    competition?.competition_type === "INDIVIDUAL"
+      ? availableParticipants
+      : availableGroups;
+
   function updatePodium(
-    index: number,
+    placeIndex: number,
+    entryIndex: number,
     field: keyof PodiumEntry,
     value: string
   ) {
     setPodium((previous) =>
-      previous.map((item, i) =>
-        i === index ? { ...item, [field]: value } : item
+      previous.map((entries, pIndex) =>
+        pIndex === placeIndex
+          ? entries.map((entry, eIndex) =>
+              eIndex === entryIndex
+                ? { ...entry, [field]: value }
+                : entry
+            )
+          : entries
       )
     );
+  }
+
+  function addWinner(placeIndex: number) {
+    setPodium((previous) =>
+      previous.map((entries, index) =>
+        index === placeIndex
+          ? [
+              ...entries,
+              createEmptyEntry(defaultPoints[placeIndex]),
+            ]
+          : entries
+      )
+    );
+  }
+
+  function removeWinner(placeIndex: number, entryIndex: number) {
+    setPodium((previous) =>
+      previous.map((entries, index) =>
+        index === placeIndex && entries.length > 1
+          ? entries.filter((_, i) => i !== entryIndex)
+          : entries
+      )
+    );
+  }
+
+  function updateGradeEntry(
+    index: number,
+    field: keyof GradeEntry,
+    value: string
+  ) {
+    setGradeEntries((previous) =>
+      previous.map((entry, i) =>
+        i === index ? { ...entry, [field]: value } : entry
+      )
+    );
+  }
+
+  function addGradeEntry() {
+    setGradeEntries((previous) => [
+      ...previous,
+      { targetId: "", grade: "", points: "" },
+    ]);
+  }
+
+  function removeGradeEntry(index: number) {
+    setGradeEntries((previous) =>
+      previous.filter((_, i) => i !== index)
+    );
+  }
+
+  function resetEntries() {
+    setPodium(createInitialPodium());
+    setGradeEntries(createInitialGradeEntries());
   }
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
@@ -140,34 +223,86 @@ export default function ScoreEntry({
       return;
     }
 
-    if (podium.some((item) => !item.targetId)) {
+    if (podium.some((entries) => entries.length === 0)) {
       setMessageType("error");
-      setMessage(
-        "Please select participants/groups for all three positions."
-      );
+      setMessage("Please add at least one winner for every position.");
       return;
     }
 
-    const selectedTargets = podium.map((item) => item.targetId);
+    const podiumItems = podium.flat();
 
-    if (new Set(selectedTargets).size !== selectedTargets.length) {
+    if (podiumItems.some((item) => !item.targetId)) {
       setMessageType("error");
-      setMessage(
-        "The same participant/group cannot be selected for multiple positions."
-      );
+      setMessage("Please select a participant/group for every winner.");
       return;
     }
 
-    for (const item of podium) {
+    for (const item of podiumItems) {
       if (
         item.points.trim() === "" ||
         !Number.isFinite(Number(item.points)) ||
         Number(item.points) < 0
       ) {
         setMessageType("error");
-        setMessage("Please enter valid points (0 or above) for all positions.");
+        setMessage(
+          "Please enter valid points (0 or above) for all podium winners."
+        );
         return;
       }
+    }
+
+    // Ignore completely empty Grade Entry rows.
+    const validGradeEntries = gradeEntries.filter(
+      (item) =>
+        item.targetId.trim() !== "" ||
+        item.grade.trim() !== "" ||
+        item.points.trim() !== ""
+    );
+
+    // A Grade Entry must have a target and a grade.
+    for (const item of validGradeEntries) {
+      if (!item.targetId) {
+        setMessageType("error");
+        setMessage(
+          "Please select a participant/group for every Grade Entry."
+        );
+        return;
+      }
+
+      if (!item.grade) {
+        setMessageType("error");
+        setMessage(
+          "Please select a grade for every Grade Entry."
+        );
+        return;
+      }
+
+      if (
+        item.points.trim() !== "" &&
+        (!Number.isFinite(Number(item.points)) ||
+          Number(item.points) < 0)
+      ) {
+        setMessageType("error");
+        setMessageType("error");
+        setMessage(
+          "Please enter valid Grade Entry points (0 or above)."
+        );
+        return;
+      }
+    }
+
+    // Prevent the same participant/group from being entered twice.
+    const allTargetIds = [
+      ...podiumItems.map((item) => item.targetId),
+      ...validGradeEntries.map((item) => item.targetId),
+    ];
+
+    if (new Set(allTargetIds).size !== allTargetIds.length) {
+      setMessageType("error");
+      setMessage(
+        "The same participant/group cannot be entered in both Podium and Grade Entry."
+      );
+      return;
     }
 
     setSaving(true);
@@ -218,21 +353,22 @@ export default function ScoreEntry({
         resultSetId = newSet.id;
       }
 
-      currentStep = "Saving podium results";
-
       const isIndividual =
         competition.competition_type === "INDIVIDUAL";
 
-      for (let index = 0; index < podium.length; index++) {
-        const item = podium[index];
-
+      async function saveEntry(
+        targetId: string,
+        position: number | null,
+        grade: string | null,
+        points: number
+      ) {
         const entry = {
           result_set_id: resultSetId,
-          participant_id: isIndividual ? item.targetId : null,
-          group_id: isIndividual ? null : item.targetId,
-          position: index + 1,
-          grade: item.grade || null,
-          points: Number(item.points),
+          participant_id: isIndividual ? targetId : null,
+          group_id: isIndividual ? null : targetId,
+          position,
+          grade,
+          points,
         };
 
         let existingEntryQuery = supabase
@@ -243,17 +379,19 @@ export default function ScoreEntry({
         if (isIndividual) {
           existingEntryQuery = existingEntryQuery.eq(
             "participant_id",
-            item.targetId
+            targetId
           );
         } else {
           existingEntryQuery = existingEntryQuery.eq(
             "group_id",
-            item.targetId
+            targetId
           );
         }
 
-        const { data: existingEntry, error: existingEntryError } =
-          await existingEntryQuery.maybeSingle();
+        const {
+          data: existingEntry,
+          error: existingEntryError,
+        } = await existingEntryQuery.maybeSingle();
 
         if (existingEntryError) throw existingEntryError;
 
@@ -273,14 +411,40 @@ export default function ScoreEntry({
         }
       }
 
+      currentStep = "Saving podium results";
+
+      for (
+        let placeIndex = 0;
+        placeIndex < podium.length;
+        placeIndex++
+      ) {
+        for (const item of podium[placeIndex]) {
+          await saveEntry(
+            item.targetId,
+            placeIndex + 1,
+            item.grade || null,
+            Number(item.points)
+          );
+        }
+      }
+
+      currentStep = "Saving Grade Entries";
+
+      for (const item of validGradeEntries) {
+        await saveEntry(
+          item.targetId,
+          null,
+          item.grade,
+          item.points.trim() === "" ? 0 : Number(item.points)
+        );
+      }
+
       setMessageType("success");
       setMessage(
-        "1st, 2nd and 3rd place results saved successfully!"
+        "Podium results and Grade Entries saved successfully!"
       );
 
-      setPodium(
-        initialPodium.map((item) => ({ ...item }))
-      );
+      resetEntries();
     } catch (error: unknown) {
       console.error("RESULT SAVE ERROR:", error);
       console.error("FAILED STEP:", currentStep);
@@ -305,9 +469,7 @@ export default function ScoreEntry({
           value={competitionId}
           onChange={(e) => {
             setCompetitionId(e.target.value);
-            setPodium(
-              initialPodium.map((item) => ({ ...item }))
-            );
+            resetEntries();
             setMessage("");
           }}
           required
@@ -321,9 +483,7 @@ export default function ScoreEntry({
                 item.competition_section === section.value
             );
 
-            if (sectionCompetitions.length === 0) {
-              return null;
-            }
+            if (sectionCompetitions.length === 0) return null;
 
             return (
               <optgroup key={section.value} label={section.label}>
@@ -381,27 +541,189 @@ export default function ScoreEntry({
 
             <p className="mt-1 text-xs text-gray-400">
               {competition.competition_type === "INDIVIDUAL"
-                ? "Select the participants for each position."
-                : "Select the groups for each position."}
+                ? "Select participants for each position and Grade Entry."
+                : "Select groups for each position and Grade Entry."}
             </p>
           </div>
 
-          {([1, 2, 3] as const).map((place, index) => {
-            const placeLabel =
-              place === 1
-                ? "1st Place"
-                : place === 2
-                ? "2nd Place"
-                : "3rd Place";
+          {/* PODIUM RESULTS */}
+          <div className="space-y-3">
+            <div>
+              <h2 className="text-lg font-bold text-white">
+                Podium Results
+              </h2>
+              <p className="mt-1 text-xs text-gray-400">
+                Only 1st, 2nd and 3rd positions are included in the public
+                Result Page.
+              </p>
+            </div>
 
-            return (
+            {podium.map((entries, placeIndex) => (
               <div
-                key={place}
+                key={placeIndex}
                 className="space-y-4 rounded-xl border border-white/10 bg-[#202020] p-4"
               >
-                <h3 className="text-lg font-bold text-white">
-                  {placeLabel}
-                </h3>
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-lg font-bold text-white">
+                    {placeLabels[placeIndex]}
+                  </h3>
+
+                  <span className="rounded-full bg-white/10 px-3 py-1 text-xs text-gray-300">
+                    {entries.length}{" "}
+                    {entries.length === 1 ? "Winner" : "Winners"}
+                  </span>
+                </div>
+
+                {entries.map((entry, entryIndex) => (
+                  <div
+                    key={entryIndex}
+                    className="space-y-4 rounded-lg border border-white/10 bg-[#171717] p-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-medium text-gray-200">
+                        Winner {entryIndex + 1}
+                      </p>
+
+                      {entries.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            removeWinner(placeIndex, entryIndex)
+                          }
+                          className="text-xs font-medium text-red-400 hover:text-red-300"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="mb-2 block text-sm text-gray-300">
+                        {competition.competition_type === "INDIVIDUAL"
+                          ? "Participant"
+                          : "Group"}
+                      </label>
+
+                      <select
+                        value={entry.targetId}
+                        onChange={(e) =>
+                          updatePodium(
+                            placeIndex,
+                            entryIndex,
+                            "targetId",
+                            e.target.value
+                          )
+                        }
+                        required
+                        className="w-full rounded-lg border border-white/10 bg-[#202020] p-3 text-white"
+                      >
+                        <option value="">Select</option>
+
+                        {availableTargets.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {"full_name" in item
+                              ? `${item.full_name} (Tag: ${item.tag_number})`
+                              : item.group_name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-2 block text-sm text-gray-300">
+                          Grade (Optional)
+                        </label>
+
+                        <select
+                          value={entry.grade}
+                          onChange={(e) =>
+                            updatePodium(
+                              placeIndex,
+                              entryIndex,
+                              "grade",
+                              e.target.value
+                            )
+                          }
+                          className="w-full rounded-lg border border-white/10 bg-[#202020] p-3 text-white"
+                        >
+                          <option value="">No Grade</option>
+                          <option value="A">A Grade</option>
+                          <option value="B">B Grade</option>
+                          <option value="C">C Grade</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="mb-2 block text-sm text-gray-300">
+                          Points
+                        </label>
+
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={entry.points}
+                          onChange={(e) =>
+                            updatePodium(
+                              placeIndex,
+                              entryIndex,
+                              "points",
+                              e.target.value
+                            )
+                          }
+                          required
+                          placeholder="Enter points"
+                          className="w-full rounded-lg border border-white/10 bg-[#202020] p-3 text-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() => addWinner(placeIndex)}
+                  className="w-full rounded-lg border border-dashed border-green-500/50 px-4 py-3 text-sm font-semibold text-green-400 transition hover:border-green-400 hover:bg-green-500/10"
+                >
+                  + Add Another {placeLabels[placeIndex]} Winner
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* GRADE ENTRIES */}
+          <div className="space-y-4 rounded-xl border border-blue-500/30 bg-[#202020] p-4">
+            <div>
+              <h2 className="text-lg font-bold text-white">
+                Grade Entry
+              </h2>
+              <p className="mt-1 text-xs leading-5 text-gray-400">
+                Add grades for participants/groups who did not receive
+                1st, 2nd or 3rd position. Points are optional.
+              </p>
+            </div>
+
+            {gradeEntries.map((entry, index) => (
+              <div
+                key={index}
+                className="space-y-4 rounded-lg border border-white/10 bg-[#171717] p-3"
+              >
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-medium text-gray-200">
+                    Grade Entry {index + 1}
+                  </p>
+
+                  {gradeEntries.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => removeGradeEntry(index)}
+                      className="text-xs font-medium text-red-400 hover:text-red-300"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
 
                 <div>
                   <label className="mb-2 block text-sm text-gray-300">
@@ -411,43 +733,46 @@ export default function ScoreEntry({
                   </label>
 
                   <select
-                    value={podium[index].targetId}
+                    value={entry.targetId}
                     onChange={(e) =>
-                      updatePodium(index, "targetId", e.target.value)
+                      updateGradeEntry(
+                        index,
+                        "targetId",
+                        e.target.value
+                      )
                     }
-                    required
-                    className="w-full rounded-lg border border-white/10 bg-[#171717] p-3 text-white"
+                    className="w-full rounded-lg border border-white/10 bg-[#202020] p-3 text-white"
                   >
                     <option value="">Select</option>
 
-                    {competition.competition_type === "INDIVIDUAL"
-                      ? availableParticipants.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.full_name} (Tag: {item.tag_number})
-                          </option>
-                        ))
-                      : availableGroups.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.group_name}
-                          </option>
-                        ))}
+                    {availableTargets.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {"full_name" in item
+                          ? `${item.full_name} (Tag: ${item.tag_number})`
+                          : item.group_name}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <label className="mb-2 block text-sm text-gray-300">
-                      Grade (Optional)
+                      Grade
                     </label>
 
                     <select
-                      value={podium[index].grade}
+                      value={entry.grade}
                       onChange={(e) =>
-                        updatePodium(index, "grade", e.target.value)
+                        updateGradeEntry(
+                          index,
+                          "grade",
+                          e.target.value
+                        )
                       }
-                      className="w-full rounded-lg border border-white/10 bg-[#171717] p-3 text-white"
+                      className="w-full rounded-lg border border-white/10 bg-[#202020] p-3 text-white"
                     >
-                      <option value="">No Grade</option>
+                      <option value="">Select Grade</option>
                       <option value="A">A Grade</option>
                       <option value="B">B Grade</option>
                       <option value="C">C Grade</option>
@@ -456,56 +781,46 @@ export default function ScoreEntry({
 
                   <div>
                     <label className="mb-2 block text-sm text-gray-300">
-                      Points
+                      Points (Optional)
                     </label>
 
                     <input
                       type="number"
                       min="0"
                       step="0.01"
-                      value={podium[index].points}
+                      value={entry.points}
                       onChange={(e) =>
-                        updatePodium(index, "points", e.target.value)
+                        updateGradeEntry(
+                          index,
+                          "points",
+                          e.target.value
+                        )
                       }
-                      required
-                      placeholder="Enter points"
-                      className="w-full rounded-lg border border-white/10 bg-[#171717] p-3 text-white"
+                      placeholder="Leave empty for 0"
+                      className="w-full rounded-lg border border-white/10 bg-[#202020] p-3 text-white"
                     />
                   </div>
                 </div>
               </div>
-            );
-          })}
+            ))}
 
-          {competition.competition_type === "INDIVIDUAL" &&
-            availableParticipants.length < 3 && (
-              <p className="text-sm text-yellow-400">
-                At least 3 registered participants are required to enter all three positions.
-              </p>
-            )}
-
-          {competition.competition_type === "GROUP" &&
-            availableGroups.length < 3 && (
-              <p className="text-sm text-yellow-400">
-                At least 3 groups are required to enter all three positions.
-              </p>
-            )}
+            <button
+              type="button"
+              onClick={addGradeEntry}
+              className="w-full rounded-lg border border-dashed border-blue-500/50 px-4 py-3 text-sm font-semibold text-blue-400 transition hover:border-blue-400 hover:bg-blue-500/10"
+            >
+              + Add Another Grade Entry
+            </button>
+          </div>
         </>
       )}
 
       <button
         type="submit"
-        disabled={
-          saving ||
-          !competition ||
-          (competition?.competition_type === "INDIVIDUAL" &&
-            availableParticipants.length < 3) ||
-          (competition?.competition_type === "GROUP" &&
-            availableGroups.length < 3)
-        }
+        disabled={saving || !competition}
         className="w-full rounded-lg bg-green-500 px-6 py-3 font-semibold text-black hover:bg-green-400 disabled:opacity-50"
       >
-        {saving ? "Saving Results..." : "Save 1st, 2nd & 3rd Results"}
+        {saving ? "Saving Results..." : "Save All Results"}
       </button>
 
       {message && (

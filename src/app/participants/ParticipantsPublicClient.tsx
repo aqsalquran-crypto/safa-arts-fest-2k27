@@ -9,13 +9,32 @@ type Participant = {
   tag_number: string;
   category_name: string;
   team_name: string;
+  registered_competition_ids: string[];
+};
+
+type Competition = {
+  id: string;
+  name: string;
+  competition_type: string;
+};
+
+type PublicResult = {
+  competition_id: string;
+  participant_id: string;
+  position: number | null;
+  grade: string | null;
+  points: number | null;
+  group_name: string | null;
 };
 
 type Props = {
   participants: Participant[];
   categories: string[];
   teams: string[];
+  competitions: Competition[];
+  results: PublicResult[];
   error?: boolean;
+  resultsError?: boolean;
 };
 
 const TEAM_COLORS: Record<string, string> = {
@@ -27,12 +46,19 @@ export default function ParticipantsPublicClient({
   participants,
   categories,
   teams,
+  competitions,
+  results,
   error = false,
+  resultsError = false,
 }: Props) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("ALL");
   const [team, setTeam] = useState("ALL");
 
+  const [selectedParticipant, setSelectedParticipant] =
+    useState<Participant | null>(null);
+
+  // Filter participants by search, category and team.
   const filteredParticipants = useMemo(() => {
     const searchText = search.trim().toLowerCase();
 
@@ -60,14 +86,46 @@ export default function ParticipantsPublicClient({
       );
   }, [participants, search, category, team]);
 
+  // IMPORTANT:
+  // Only show competitions in which the selected participant is registered.
+  const selectedResults = useMemo(() => {
+    if (!selectedParticipant) {
+      return [];
+    }
+
+    const registeredIds = new Set(
+      selectedParticipant.registered_competition_ids ?? []
+    );
+
+    return competitions
+      .filter((competition) =>
+        registeredIds.has(competition.id)
+      )
+      .map((competition) => {
+        const matchingResults = results.filter(
+          (result) =>
+            result.competition_id === competition.id &&
+            result.participant_id === selectedParticipant.id
+        );
+
+        return {
+          competition,
+          results: matchingResults,
+        };
+      });
+  }, [selectedParticipant, competitions, results]);
+
   const countByTeam = (teamName: string) =>
     participants.filter(
       (participant) =>
-        participant.team_name.toUpperCase() === teamName.toUpperCase()
+        participant.team_name.toUpperCase() ===
+        teamName.toUpperCase()
     ).length;
 
   const hasActiveFilters =
-    search.trim() !== "" || category !== "ALL" || team !== "ALL";
+    search.trim() !== "" ||
+    category !== "ALL" ||
+    team !== "ALL";
 
   function clearFilters() {
     setSearch("");
@@ -90,11 +148,7 @@ export default function ParticipantsPublicClient({
       }}
     >
       <div className="mx-auto max-w-7xl">
-
-        {/* =========================================
-            PAGE HEADER
-        ========================================= */}
-
+        {/* PAGE HEADER */}
         <section>
           <div className="flex flex-wrap items-center gap-3">
             <span
@@ -139,145 +193,36 @@ export default function ParticipantsPublicClient({
           </div>
         </section>
 
-        {/* =========================================
-            STATISTICS
-        ========================================= */}
-
+        {/* STATISTICS */}
         <section
           aria-label="Participant statistics"
           className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
         >
-          {/* Total */}
-          <div
-            className="rounded-2xl border p-6 transition-all duration-300 hover:-translate-y-1"
-            style={{
-              backgroundColor: "var(--surface)",
-              borderColor: "var(--border)",
-              boxShadow: "var(--shadow-sm)",
-            }}
-          >
-            <div className="flex items-center justify-between">
-              <p
-                className="text-sm font-medium"
-                style={{ color: "var(--muted)" }}
-              >
-                Total Participants
-              </p>
+          <StatCard
+            title="Total Participants"
+            value={participants.length}
+            subtitle="Registered participants"
+            icon="♙"
+          />
 
-              <span
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-lg"
-                style={{
-                  backgroundColor: "var(--primary-soft)",
-                  color: "var(--primary)",
-                }}
-              >
-                <span aria-hidden="true">♙</span>
-              </span>
-            </div>
+          <StatCard
+            title="FASAHA"
+            value={countByTeam("FASAHA")}
+            subtitle="Team participants"
+            icon="◆"
+            accent={TEAM_COLORS.FASAHA}
+          />
 
-            <h2 className="mt-5 text-4xl font-black tabular-nums">
-              {participants.length}
-            </h2>
-
-            <p
-              className="mt-2 text-xs"
-              style={{ color: "var(--muted-foreground)" }}
-            >
-              Registered participants
-            </p>
-          </div>
-
-          {/* FASAHA */}
-          <div
-            className="rounded-2xl border p-6 transition-all duration-300 hover:-translate-y-1"
-            style={{
-              backgroundColor: "var(--surface)",
-              borderColor: `${TEAM_COLORS.FASAHA}55`,
-              boxShadow: "var(--shadow-sm)",
-            }}
-          >
-            <div className="flex items-center justify-between">
-              <p
-                className="text-sm font-medium"
-                style={{ color: "var(--muted)" }}
-              >
-                FASAHA
-              </p>
-
-              <span
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-lg"
-                style={{
-                  backgroundColor: `${TEAM_COLORS.FASAHA}18`,
-                  color: TEAM_COLORS.FASAHA,
-                }}
-              >
-                <span aria-hidden="true">◆</span>
-              </span>
-            </div>
-
-            <h2
-              className="mt-5 text-4xl font-black tabular-nums"
-              style={{ color: TEAM_COLORS.FASAHA }}
-            >
-              {countByTeam("FASAHA")}
-            </h2>
-
-            <p
-              className="mt-2 text-xs"
-              style={{ color: "var(--muted-foreground)" }}
-            >
-              Team participants
-            </p>
-          </div>
-
-          {/* BALAGHA */}
-          <div
-            className="rounded-2xl border p-6 transition-all duration-300 hover:-translate-y-1 sm:col-span-2 lg:col-span-1"
-            style={{
-              backgroundColor: "var(--surface)",
-              borderColor: `${TEAM_COLORS.BALAGHA}55`,
-              boxShadow: "var(--shadow-sm)",
-            }}
-          >
-            <div className="flex items-center justify-between">
-              <p
-                className="text-sm font-medium"
-                style={{ color: "var(--muted)" }}
-              >
-                BALAGHA
-              </p>
-
-              <span
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-lg"
-                style={{
-                  backgroundColor: `${TEAM_COLORS.BALAGHA}18`,
-                  color: TEAM_COLORS.BALAGHA,
-                }}
-              >
-                <span aria-hidden="true">◆</span>
-              </span>
-            </div>
-
-            <h2
-              className="mt-5 text-4xl font-black tabular-nums"
-              style={{ color: TEAM_COLORS.BALAGHA }}
-            >
-              {countByTeam("BALAGHA")}
-            </h2>
-
-            <p
-              className="mt-2 text-xs"
-              style={{ color: "var(--muted-foreground)" }}
-            >
-              Team participants
-            </p>
-          </div>
+          <StatCard
+            title="BALAGHA"
+            value={countByTeam("BALAGHA")}
+            subtitle="Team participants"
+            icon="◆"
+            accent={TEAM_COLORS.BALAGHA}
+          />
         </section>
 
-        {/* =========================================
-            SEARCH
-        ========================================= */}
-
+        {/* SEARCH */}
         <section className="mt-12">
           <div className="mb-4">
             <h2 className="text-lg font-bold">Find Participants</h2>
@@ -332,23 +277,16 @@ export default function ParticipantsPublicClient({
           </div>
         </section>
 
-        {/* =========================================
-            CATEGORY FILTERS
-        ========================================= */}
-
+        {/* CATEGORY FILTERS */}
         <section className="mt-10">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-bold">Categories</h2>
+          <h2 className="text-lg font-bold">Categories</h2>
 
-              <p
-                className="mt-1 text-xs"
-                style={{ color: "var(--muted)" }}
-              >
-                Filter participants by category.
-              </p>
-            </div>
-          </div>
+          <p
+            className="mt-1 text-xs"
+            style={{ color: "var(--muted)" }}
+          >
+            Filter participants by category.
+          </p>
 
           <div className="mt-4 flex flex-wrap gap-2">
             {["ALL", ...categories].map((item) => {
@@ -370,10 +308,7 @@ export default function ParticipantsPublicClient({
           </div>
         </section>
 
-        {/* =========================================
-            TEAM FILTERS
-        ========================================= */}
-
+        {/* TEAM FILTERS */}
         <section className="mt-10">
           <h2 className="text-lg font-bold">Explore Teams</h2>
 
@@ -387,6 +322,7 @@ export default function ParticipantsPublicClient({
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
             {teams.map((teamName) => {
               const normalizedName = teamName.toUpperCase();
+
               const teamColor =
                 TEAM_COLORS[normalizedName] ?? "var(--primary)";
 
@@ -409,7 +345,9 @@ export default function ParticipantsPublicClient({
                     borderColor: active
                       ? teamColor
                       : `${teamColor}55`,
-                    boxShadow: active ? "var(--shadow-md)" : "var(--shadow-sm)",
+                    boxShadow: active
+                      ? "var(--shadow-md)"
+                      : "var(--shadow-sm)",
                   }}
                 >
                   <div className="flex items-center justify-between">
@@ -433,10 +371,7 @@ export default function ParticipantsPublicClient({
 
                   <div className="mt-5 flex items-end justify-between">
                     <div>
-                      <p
-                        className="text-3xl font-black tabular-nums"
-                        style={{ color: "var(--foreground)" }}
-                      >
+                      <p className="text-3xl font-black tabular-nums">
                         {total}
                       </p>
 
@@ -462,10 +397,7 @@ export default function ParticipantsPublicClient({
           </div>
         </section>
 
-        {/* =========================================
-            PARTICIPANT DIRECTORY
-        ========================================= */}
-
+        {/* PARTICIPANT DIRECTORY */}
         <section className="mt-14">
           <div className="mb-5 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
@@ -513,7 +445,6 @@ export default function ParticipantsPublicClient({
             </div>
           </div>
 
-          {/* Error state */}
           {error ? (
             <div
               className="rounded-2xl border p-8 text-center sm:p-12"
@@ -536,7 +467,6 @@ export default function ParticipantsPublicClient({
               </p>
             </div>
           ) : filteredParticipants.length === 0 ? (
-            /* Empty state */
             <div
               className="rounded-2xl border border-dashed px-5 py-16 text-center"
               style={{
@@ -577,7 +507,6 @@ export default function ParticipantsPublicClient({
               )}
             </div>
           ) : (
-            /* Participant table */
             <div
               className="overflow-hidden rounded-2xl border"
               style={{
@@ -604,7 +533,7 @@ export default function ParticipantsPublicClient({
                   </thead>
 
                   <tbody>
-                    {filteredParticipants.map((participant, index) => {
+                    {filteredParticipants.map((participant) => {
                       const normalizedTeam =
                         participant.team_name.toUpperCase();
 
@@ -615,9 +544,7 @@ export default function ParticipantsPublicClient({
                         <tr
                           key={participant.id}
                           className="border-t transition-colors duration-200 hover:bg-[var(--hover)]"
-                          style={{
-                            borderColor: "var(--border)",
-                          }}
+                          style={{ borderColor: "var(--border)" }}
                         >
                           <td className="px-6 py-5">
                             <span
@@ -646,9 +573,21 @@ export default function ParticipantsPublicClient({
                                   .toUpperCase() || "?"}
                               </span>
 
-                              <span className="text-sm font-semibold">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedParticipant(participant)
+                                }
+                                className="text-left text-sm font-semibold transition hover:underline"
+                                style={{ color: "var(--primary)" }}
+                                aria-label={`View results for ${participant.full_name}`}
+                              >
                                 {participant.full_name || "Unnamed"}
-                              </span>
+
+                                <span className="ml-2 text-xs opacity-70">
+                                  ↗
+                                </span>
+                              </button>
                             </div>
                           </td>
 
@@ -691,7 +630,6 @@ export default function ParticipantsPublicClient({
                 </table>
               </div>
 
-              {/* Table footer */}
               <div
                 className="flex flex-wrap items-center justify-between gap-3 border-t px-6 py-4"
                 style={{
@@ -717,10 +655,7 @@ export default function ParticipantsPublicClient({
           )}
         </section>
 
-        {/* =========================================
-            BOTTOM CREDIT
-        ========================================= */}
-
+        {/* FOOTER */}
         <div
           className="mt-12 border-t pt-6 text-center"
           style={{ borderColor: "var(--border)" }}
@@ -732,8 +667,373 @@ export default function ParticipantsPublicClient({
             ANWARUL QURAN STUDENTS ASSOCIATION (AQSA)
           </p>
         </div>
-
       </div>
+
+      {/* PARTICIPANT RESULTS MODAL */}
+      {selectedParticipant && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm sm:p-6"
+          onClick={() => setSelectedParticipant(null)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="participant-results-title"
+            className="max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-3xl border shadow-2xl"
+            style={{
+              backgroundColor: "var(--surface)",
+              color: "var(--foreground)",
+              borderColor: "var(--border)",
+            }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {/* MODAL HEADER */}
+            <div
+              className="flex items-start justify-between gap-4 border-b p-5 sm:p-7"
+              style={{
+                borderColor: "var(--border)",
+                backgroundColor: "var(--surface-muted)",
+              }}
+            >
+              <div className="min-w-0">
+                <p
+                  className="text-[10px] font-bold tracking-[0.2em]"
+                  style={{ color: "var(--primary)" }}
+                >
+                  WAQOOLU · PARTICIPANT PROFILE
+                </p>
+
+                <h2
+                  id="participant-results-title"
+                  className="mt-2 break-words text-2xl font-black sm:text-3xl"
+                >
+                  {selectedParticipant.full_name || "Unnamed"}
+                </h2>
+
+                <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                  <span
+                    className="rounded-lg px-3 py-1.5 font-mono font-bold"
+                    style={{
+                      backgroundColor: "var(--primary-soft)",
+                      color: "var(--primary)",
+                    }}
+                  >
+                    {selectedParticipant.tag_number || "No tag"}
+                  </span>
+
+                  <span
+                    className="rounded-lg px-3 py-1.5"
+                    style={{
+                      backgroundColor: "var(--surface)",
+                      color: "var(--muted)",
+                    }}
+                  >
+                    {selectedParticipant.category_name || "—"}
+                  </span>
+
+                  <span
+                    className="rounded-lg px-3 py-1.5"
+                    style={{
+                      backgroundColor: "var(--surface)",
+                      color:
+                        TEAM_COLORS[
+                          selectedParticipant.team_name.toUpperCase()
+                        ] ?? "var(--muted)",
+                    }}
+                  >
+                    {selectedParticipant.team_name || "—"}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedParticipant(null)}
+                aria-label="Close participant results"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border text-xl transition hover:opacity-70"
+                style={{
+                  borderColor: "var(--border)",
+                  backgroundColor: "var(--surface)",
+                  color: "var(--muted)",
+                }}
+              >
+                ×
+              </button>
+            </div>
+
+            {/* MODAL CONTENT */}
+            <div className="max-h-[65vh] overflow-y-auto p-5 sm:p-7">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-black">
+                    Competition Results
+                  </h3>
+
+                  <p
+                    className="mt-1 text-xs"
+                    style={{ color: "var(--muted)" }}
+                  >
+                    Published results only
+                  </p>
+                </div>
+
+                <span
+                  className="rounded-full px-3 py-1.5 text-xs font-bold"
+                  style={{
+                    backgroundColor: "var(--primary-soft)",
+                    color: "var(--primary)",
+                  }}
+                >
+                  {selectedResults.length} REGISTERED COMPETITIONS
+                </span>
+              </div>
+
+              {resultsError ? (
+                <div
+                  className="rounded-2xl border p-6 text-center"
+                  style={{
+                    borderColor: "rgba(239, 68, 68, 0.3)",
+                    backgroundColor: "var(--surface-muted)",
+                  }}
+                >
+                  <p className="font-bold text-red-500">
+                    Unable to load results
+                  </p>
+
+                  <p
+                    className="mt-2 text-sm"
+                    style={{ color: "var(--muted)" }}
+                  >
+                    Registration or published result data could not
+                    be retrieved. Please try again later.
+                  </p>
+                </div>
+              ) : selectedResults.length === 0 ? (
+                <div
+                  className="rounded-2xl border p-8 text-center"
+                  style={{
+                    borderColor: "var(--border)",
+                    backgroundColor: "var(--surface-muted)",
+                  }}
+                >
+                  <p className="font-semibold">
+                    No registered public competitions found.
+                  </p>
+
+                  <p
+                    className="mt-2 text-sm"
+                    style={{ color: "var(--muted)" }}
+                  >
+                    This participant has no registered public
+                    competitions to display.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {selectedResults.map(
+                    ({ competition, results: entries }, index) => {
+                      const groupNames = [
+                        ...new Set(
+                          entries
+                            .map((entry) => entry.group_name)
+                            .filter(
+                              (name): name is string => Boolean(name)
+                            )
+                        ),
+                      ];
+
+                      return (
+                        <article
+                          key={competition.id}
+                          className="rounded-2xl border p-4 sm:p-5"
+                          style={{
+                            backgroundColor: "var(--surface-muted)",
+                            borderColor: "var(--border)",
+                          }}
+                        >
+                          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                            <div className="flex min-w-0 items-start gap-3">
+                              <span
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-black"
+                                style={{
+                                  backgroundColor: "var(--primary-soft)",
+                                  color: "var(--primary)",
+                                }}
+                              >
+                                {index + 1}
+                              </span>
+
+                              <div className="min-w-0">
+                                <h4 className="break-words text-sm font-bold sm:text-base">
+                                  {competition.name}
+                                </h4>
+
+                                {groupNames.length > 0 && (
+                                  <p
+                                    className="mt-1 text-xs"
+                                    style={{ color: "var(--muted)" }}
+                                  >
+                                    Group: {groupNames.join(", ")}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            {entries.length === 0 ? (
+                              <span
+                                className="w-fit rounded-full border border-dashed px-3 py-1.5 text-xs font-semibold"
+                                style={{
+                                  borderColor: "var(--border-strong)",
+                                  color: "var(--muted)",
+                                }}
+                              >
+                                Not Entered
+                              </span>
+                            ) : (
+                              <div className="flex flex-wrap gap-2 sm:justify-end">
+                                {entries.map((entry, entryIndex) => (
+                                  <div
+                                    key={`${competition.id}-${entryIndex}`}
+                                    className="rounded-xl border px-3 py-2"
+                                    style={{
+                                      backgroundColor: "var(--surface)",
+                                      borderColor: "var(--border)",
+                                    }}
+                                  >
+                                    <p
+                                      className="text-sm font-black tabular-nums"
+                                      style={{ color: "var(--primary)" }}
+                                    >
+                                      {entry.points ?? "—"}{" "}
+                                      <span className="text-[10px] font-semibold">
+                                        PTS
+                                      </span>
+                                    </p>
+
+                                    <p
+                                      className="mt-1 text-[11px]"
+                                      style={{ color: "var(--muted)" }}
+                                    >
+                                      {entry.grade || "No grade"}
+
+                                      {entry.position !== null
+                                        ? ` · ${ordinal(entry.position)}`
+                                        : ""}
+                                    </p>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    }
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* MODAL FOOTER */}
+            <div
+              className="flex justify-end border-t p-4 sm:px-7"
+              style={{
+                borderColor: "var(--border)",
+                backgroundColor: "var(--surface-muted)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setSelectedParticipant(null)}
+                className="rounded-xl px-5 py-3 text-sm font-bold text-white transition hover:opacity-90"
+                style={{ backgroundColor: "var(--primary)" }}
+              >
+                Close
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </main>
+  );
+}
+
+function ordinal(value: number) {
+  const remainder100 = value % 100;
+
+  if (remainder100 >= 11 && remainder100 <= 13) {
+    return `${value}th`;
+  }
+
+  switch (value % 10) {
+    case 1:
+      return `${value}st`;
+    case 2:
+      return `${value}nd`;
+    case 3:
+      return `${value}rd`;
+    default:
+      return `${value}th`;
+  }
+}
+
+function StatCard({
+  title,
+  value,
+  subtitle,
+  icon,
+  accent,
+}: {
+  title: string;
+  value: number;
+  subtitle: string;
+  icon: string;
+  accent?: string;
+}) {
+  const color = accent ?? "var(--primary)";
+
+  return (
+    <div
+      className="rounded-2xl border p-6 transition-all duration-300 hover:-translate-y-1"
+      style={{
+        backgroundColor: "var(--surface)",
+        borderColor: accent ? `${accent}55` : "var(--border)",
+        boxShadow: "var(--shadow-sm)",
+      }}
+    >
+      <div className="flex items-center justify-between">
+        <p
+          className="text-sm font-medium"
+          style={{ color: "var(--muted)" }}
+        >
+          {title}
+        </p>
+
+        <span
+          className="flex h-10 w-10 items-center justify-center rounded-xl text-lg"
+          style={{
+            backgroundColor: accent
+              ? `${accent}18`
+              : "var(--primary-soft)",
+            color,
+          }}
+        >
+          <span aria-hidden="true">{icon}</span>
+        </span>
+      </div>
+
+      <h2
+        className="mt-5 text-4xl font-black tabular-nums"
+        style={{ color: accent ?? "var(--foreground)" }}
+      >
+        {value}
+      </h2>
+
+      <p
+        className="mt-2 text-xs"
+        style={{ color: "var(--muted-foreground)" }}
+      >
+        {subtitle}
+      </p>
+    </div>
   );
 }
